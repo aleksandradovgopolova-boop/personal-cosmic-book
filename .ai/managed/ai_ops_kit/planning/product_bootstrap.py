@@ -41,13 +41,13 @@ from ai_ops_kit.planning import delivery_plan as _plan
 from ai_ops_kit.planning import repo_audit as _audit
 from ai_ops_kit.planning import roadmap as _roadmap
 
-# Цель, которую кит вправе объявить за владельца: она про САМ КИТ, а не про продукт. «Продукт
-# описан настолько, чтобы работу можно было планировать и проверять» — проверяемый результат, и он
-# не притворяется продуктовой целью.
+
+
+
 BASELINE_GOAL = "model-baseline"
 
-# Контур -> тип работы по его закрытию. Берём из `work_types` модели (contour -> type), чтобы
-# словарь не разъехался с реестром: обратное отображение строится, а не переписывается.
+
+
 _FALLBACK_TYPE = "docs"
 
 
@@ -65,11 +65,11 @@ def _write_scope_for(model: dict, cid: str, child_root) -> list:
         rel = (s.get("path") or "").strip()
         if not rel:
             continue
-        # Внутренности кита в область записи человека не попадают: `.ai/runtime/active-work.yaml`
-        # ведёт сам кит, и предлагать владельцу «описать» его — приглашение править не своё.
+
+
         if rel.startswith(".ai/"):
             continue
-        # Каталог, а не файл: работа по описанию контура тронет и соседние документы.
+
         scope.append(rel if rel.endswith("/") else str(Path(rel).parent) + "/")
     return sorted({s for s in scope if s not in ("./", "/")}) or ["context/"]
 
@@ -100,33 +100,33 @@ def work_items(understanding: dict, model: dict | None = None, child_root=".") -
             "write_scope": _write_scope_for(model, cid, child_root),
             "value": "high" if r["gap_tier"] == "required_now" else "medium",
             "affects": {cid: True},
-            # ЧЕГО НЕ ХВАТАЕТ — В САМОМ ЭЛЕМЕНТЕ, а не в отдельном отчёте: работа без причины
-            # выглядит как бюрократия, и её справедливо не делают.
+
+
             "why": (f"{r['question']} — сейчас ответа в репозитории нет "
                     f"({r['state']}); отсутствует: "
                     + (", ".join(r["missing_required"][:3]) or "описание контура")),
         }
         if r["needs_human"]:
-            # ЖДЁТ ЧЕЛОВЕКА — ЗНАЧИТ НЕ ЖДЁТ ДРУГИХ РАБОТ. Сначала я выстроил все работы в одну
-            # цепочку, и первая же из них, требующая ответа владельца, блокировала ВСЕ остальные:
-            # сразу после bootstrap кит отвечал «готовой к работе задачи сейчас нет» — то есть
-            # онбординг снова заканчивался не работой. Такие работы стоят отдельно.
+
+
+
+
             item["depends_on"] = []
             item["human_decision"] = ("нужен ответ владельца: из кода это не выводится "
                                       "(см. .ai/project/onboarding-answers.yaml). Ответив, "
                                       "удалите это поле — тогда работа станет готовой")
         else:
-            # Цепочка, а не веер: то, что кит может закрыть сам, он закрывает по одному — иначе
-            # `next` предложит восемь работ сразу, и владелец получит тот самый список из
-            # четырнадцати пунктов, против которого вся модель.
+
+
+
             item["depends_on"] = [prev] if prev else []
             prev = wid
         out.append(item)
     return out
 
 
-# Цель и работа первого продуктового шага (#1203). Цель — первая в плане: `next` ставит работу под
-# целью первого приоритета выше описаний, не трогая веса выбора.
+
+
 FIRST_OUTCOME_GOAL = "first-user-outcome"
 _OWNER_SAID = (_audit.USER_CONFIRMED, _audit.VERIFIED)
 
@@ -283,8 +283,8 @@ def plan(child_root, understanding: dict | None = None, model: dict | None = Non
                      "не на чём считать"),
         "provenance": "факты репозитория + пометки «нужно ваше слово» там, где фактов нет"})
 
-    # Заготовку кита ЗАМЕНЯЕМ: она не содержит фактов о продукте и прямо помечена как пример.
-    # Настоящий план — нет: он мог быть написан руками, и перезапись уничтожила бы работу человека.
+
+
     plan_is_template = bool(existing_plan) and existing_plan != "corrupt" \
         and _plan.is_template(existing_plan)
     pl_exists = (root / pl_rel).is_file()
@@ -300,8 +300,8 @@ def plan(child_root, understanding: dict | None = None, model: dict | None = Non
         "provenance": "аудит контуров: каждая работа — незакрытый источник истины"})
 
     open_questions = [q for q in understanding["ask"]["questions"] if q.get("blocks_work")]
-    # Сколько работ НАЧИНАЮТСЯ с ответа владельца — отдельное число: если все, то обещать «спроси
-    # что дальше» нельзя, там будет «ждёт решения человека», и сказать об этом надо сразу.
+
+
     awaiting = [w["id"] for w in items if w.get("human_decision")]
     return {"schema_version": 1, "kind": "bootstrap-plan",
             "actions": actions, "work_items": items,
@@ -327,8 +327,8 @@ def apply(child_root, boot: dict | None = None, understanding: dict | None = Non
     которую кит не смог прочитать.
     """
     root = Path(child_root)
-    # Аудит считается ОДИН раз на команду: он обходит дерево, и повторный проход ради тех же
-    # фактов — та же расточительность, что обход на каждый контур (тир 3).
+
+
     understanding = understanding or _audit.run(root)
     boot = boot or plan(root, understanding)
     if boot["plan_corrupt"]:

@@ -30,15 +30,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-# security_scan.py запускается КАК СКРИПТ (`python3 ai_ops_kit/security/security_scan.py --base …`
-# в CI), поэтому НЕ импортирует пакет ai_ops_kit (иначе ModuleNotFoundError: sys.path[0] — каталог
-# скрипта, не корень). Git-вызовы здесь — raw subprocess с ЯВНЫМ timeout=: инвариант «git не висит
-# вечно» держится таймаутом, а не импортом gitio. Ратчет test_no_unbounded_git это допускает.
+
+
+
+
 
 # Секреты: известные форматы + generic key-in-quotes. Плейсхолдеры (xxxx/${...}/env) отсеиваем.
 #
@@ -60,15 +61,15 @@ except ImportError:                                    # запуск КАК С�
     import importlib.util as _ilu
 
     _formats_path = Path(__file__).resolve().parents[1] / "shared" / "secret_formats.py"
-    _spec = _ilu.spec_from_file_location("ai_ops_secret_formats", _formats_path)
+    _spec = _ilu.spec_from_file_location("ai_ops_secret_formats", Path(__file__).resolve().parents[1] / "shared" / "secret_formats.py")
     if _spec is None or _spec.loader is None:          # fail-closed: без форматов сканер не сканер
         raise RuntimeError(f"не удалось загрузить форматы секретов из {_formats_path}") from None
     _formats_mod = _ilu.module_from_spec(_spec)
     _spec.loader.exec_module(_formats_mod)
     _SECRET_FORMATS = _formats_mod.SECRET_FORMATS
 
-# Имя сохранено: под ним список читают `engine.tool_broker._scrub_output`, `pipeline_readiness` и
-# тесты. Это ТОТ ЖЕ объект, что и `shared.secret_formats.SECRET_FORMATS`, а не его копия.
+
+
 SECRET_PATTERNS = _SECRET_FORMATS
 
 
@@ -116,21 +117,21 @@ def _scan(text, patterns):
     lines = text.splitlines()
     for lineno, line in enumerate(lines, 1):
         for pid, rx in patterns:
-            # ВСЕ СОВПАДЕНИЯ НА СТРОКЕ, А НЕ ПЕРВОЕ (#1138). Прежде бралось первое, и погашенное
-            # первое прятало всё остальное: `dev=…@localhost/d prod=…@db.prod.io/a` молчал целиком —
-            # отсев снимал петлевой dev, а до боевого prod дело не доходило. Пока гасить было почти
-            # нечем, дефект оставался недостижимым; четыре новых класса отсева сделали его
-            # достижимым — нашло независимое ревью. Адрес на строку по-прежнему один на правило.
+
+
+
+
+
             найдено_на_строке = False
             for m in rx.finditer(line):
-                # ПЛЕЙСХОЛДЕР — НЕ СЕКРЕТ, И ЭТО ВЕРНО ДЛЯ ВСЕХ ПАТТЕРНОВ, а не только для generic.
-                # Прежде отсев применялся к одному правилу, и `AKIAIOSFODNN7EXAMPLE` — документированный
-                # ПРИМЕР самой AWS, буквально оканчивающийся на EXAMPLE, — считался утечкой ключа в
-                # четырёх местах репозитория. Сканер, который на каждом прогоне находит десять «утечек»
-                # и ни одна не утечка, обучает пролистывать раздел «СЕКРЕТ» целиком.
-                #
-                # Отсев идёт по НАЙДЕННОМУ значению, а не по строке: комментарий «# example» рядом с
-                # настоящим ключом не должен его прятать.
+
+
+
+
+
+
+
+
                 value = m.group(1) if m.groups() else m.group(0)
                 if _looks_like_placeholder(value):
                     continue
@@ -162,9 +163,9 @@ def scan_secrets(files):
     """
     res = []
     for path, text in files.items():
-        # СОБСТВЕННЫЙ МАТЕРИАЛ ДЕТЕКТОРА ЗДЕСЬ НЕ ПРОЩАЕТСЯ — решение v3.0.4 в силе, и ревью
-        # показало, чего стоила бы его отмена: по замеру этот класс не гасил НИ ОДНОЙ из 17 находок,
-        # а настоящий ключ, закоммиченный в файл детектора, переставал находиться.
+
+
+
         for f in _scan(text, SECRET_PATTERNS):
             res.append({"path": path, **f})
     return res
@@ -195,7 +196,7 @@ except ImportError:                                    # запуск КАК С�
     import importlib.util as _ilu3
 
     _noise_path = Path(__file__).resolve().parent / "scan_secret_noise.py"
-    _spec3 = _ilu3.spec_from_file_location("ai_ops_scan_secret_noise", _noise_path)
+    _spec3 = _ilu3.spec_from_file_location("ai_ops_scan_secret_noise", Path(__file__).resolve().parent / "scan_secret_noise.py")
     if _spec3 is None or _spec3.loader is None:        # fail-closed: без отсева сканер блокирует зря
         raise RuntimeError(f"не удалось загрузить отсев не-секретов из {_noise_path}") from None
     _noise_mod = _ilu3.module_from_spec(_spec3)
@@ -206,7 +207,7 @@ except ImportError:                                    # запуск КАК С�
     _PEM_LOOKAHEAD = _noise_mod.PEM_LOOKAHEAD
 
     _sql_path = Path(__file__).resolve().parent / "scan_sql_template.py"
-    _spec4 = _ilu3.spec_from_file_location("ai_ops_scan_sql_template", _sql_path)
+    _spec4 = _ilu3.spec_from_file_location("ai_ops_scan_sql_template", Path(__file__).resolve().parent / "scan_sql_template.py")
     if _spec4 is None or _spec4.loader is None:        # fail-closed: без правила сканер слепнет
         raise RuntimeError(f"не удалось загрузить правило SQL-шаблона из {_sql_path}") from None
     _sql_mod = _ilu3.module_from_spec(_spec4)
@@ -228,7 +229,7 @@ except ImportError:                                    # запуск КАК С�
     import importlib.util as _ilu2
 
     _prose_path = Path(__file__).resolve().parent / "scan_prose.py"
-    _spec2 = _ilu2.spec_from_file_location("ai_ops_scan_prose", _prose_path)
+    _spec2 = _ilu2.spec_from_file_location("ai_ops_scan_prose", Path(__file__).resolve().parent / "scan_prose.py")
     if _spec2 is None or _spec2.loader is None:        # fail-closed: без разбора прозы сканер шумит
         raise RuntimeError(f"не удалось загрузить разбор прозы из {_prose_path}") from None
     _prose_mod = _ilu2.module_from_spec(_spec2)
@@ -239,7 +240,7 @@ except ImportError:                                    # запуск КАК С�
     _blank_strings = _prose_mod.blank_string_contents
 
     _exec_path = Path(__file__).resolve().parent / "scan_exec_call.py"
-    _spec7 = _ilu2.spec_from_file_location("ai_ops_scan_exec_call", _exec_path)
+    _spec7 = _ilu2.spec_from_file_location("ai_ops_scan_exec_call", Path(__file__).resolve().parent / "scan_exec_call.py")
     if _spec7 is None or _spec7.loader is None:        # fail-closed: без разбора сканер слепнет
         raise RuntimeError(f"не удалось загрузить разбор запуска команд из {_exec_path}") from None
     _exec_mod = _ilu2.module_from_spec(_spec7)
@@ -248,7 +249,7 @@ except ImportError:                                    # запуск КАК С�
     _launch_findings = _exec_mod.launch_findings
 
     _inline_path = Path(__file__).resolve().parent / "scan_inline_code.py"
-    _spec8 = _ilu2.spec_from_file_location("ai_ops_scan_inline_code", _inline_path)
+    _spec8 = _ilu2.spec_from_file_location("ai_ops_scan_inline_code", Path(__file__).resolve().parent / "scan_inline_code.py")
     if _spec8 is None or _spec8.loader is None:        # fail-closed: без разбора сканер слепнет
         raise RuntimeError(f"не удалось загрузить разбор inline-кода из {_inline_path}") from None
     _inline_mod = _ilu2.module_from_spec(_spec8)
@@ -256,7 +257,7 @@ except ImportError:                                    # запуск КАК С�
     _inline_code_lines = _inline_mod.inline_code_lines
 
     _vendor_path = Path(__file__).resolve().parent / "scan_vendor.py"
-    _spec6 = _ilu2.spec_from_file_location("ai_ops_scan_vendor", _vendor_path)
+    _spec6 = _ilu2.spec_from_file_location("ai_ops_scan_vendor", Path(__file__).resolve().parent / "scan_vendor.py")
     if _spec6 is None or _spec6.loader is None:        # fail-closed: без сверки версий раздел слеп
         raise RuntimeError(f"не удалось загрузить сверку поставки из {_vendor_path}") from None
     _vendor_mod = _ilu2.module_from_spec(_spec6)
@@ -265,14 +266,14 @@ except ImportError:                                    # запуск КАК С�
     _arrivals_note = _vendor_mod.arrivals_note
     _VENDOR_VERSION_FILE = _vendor_mod.VERSION_FILE
 
-# СОБСТВЕННЫЙ МАТЕРИАЛ ДЕТЕКТОРА. Файл, который ОБЪЯВЛЯЕТ образцы, и тесты, которые их ПОДСОВЫВАЮТ,
-# по построению содержат всё, что детектор ищет. Замер 19.08.2026: 55 флагов из 72 приходились
-# ровно на них — то есть на 76% сканер читал сам себя. Список объявлен ПОИМЁННО и вправе только
-# сокращаться (охрана — tests/unit/test_security_scan_tells_the_truth.py); каталогам целиком
-# прощения здесь нет, иначе исключение стало бы складом.
-#
-# Секретов это НЕ касается: там ложные находки убраны по-настоящему — фикстуры собираются в
-# рантайме из фрагментов (решение v3.0.4), а не прощаются списком.
+
+
+
+
+
+
+
+
 DETECTOR_OWN_MATERIAL = {
     "ai_ops_kit/security/security_scan.py": "объявляет сами образцы injection и секретов",
     "tests/unit/test_security_scan.py": "подсовывает детектору образцы, чтобы проверить детекцию",
@@ -286,18 +287,18 @@ DETECTOR_OWN_MATERIAL = {
 }
 
 
-# ГДЕ ЛЕЖИТ ТОТ ЖЕ МАТЕРИАЛ В ДОЧКЕ. В материнском репозитории список выше совпадает с путями один
-# в один, и там дефект считался закрытым. В ПОДКЛЮЧЁННОМ репозитории установленная копия кита лежит
-# под `.ai/managed/`, поэтому тот же самый файл приходит как
-# `.ai/managed/ai_ops_kit/security/security_scan.py` — точного совпадения нет, и детектор читал СВОИ
-# образцы как код продукта. Замер 23.09.2026 на ии-среде: 20 флагов из 61 (33%) оказались про кит,
-# из них 15 — его же `security_scan.py`. То есть проверка «сканер не читает сам себя» стояла не там,
-# где сканер работает у пользователя.
-#
-# ПОЧЕМУ СНИМАЕТСЯ ПРЕФИКС, А НЕ СРАВНИВАЕТСЯ СУФФИКС. Прощать любой путь, ОКАНЧИВАЮЩИЙСЯ на имя из
-# списка, — это та самая «складская» лазейка, против которой список объявлен поимённо: продуктовый
-# файл с совпадающим хвостом прощался бы молча. Снимается ровно один известный префикс установки,
-# дальше работает прежний поимённый список, и он по-прежнему вправе только сокращаться.
+
+
+
+
+
+
+
+
+
+
+
+
 _MANAGED_INSTALL_PREFIX = ".ai/managed/"
 
 
@@ -331,23 +332,23 @@ def scan_injection(files):
                 найдено = _scan(без_комментариев, INJECTION_PATTERNS)
         for f in найдено:
             res.append({"path": path, **f})
-        # Файл тянет child_process -> его exec-вызовы разбираются как исполнение команд. ЧТО ИМЕННО
-        # считается поверхностью, решает сателлит `scan_exec_call`: запуск с литеральным именем
-        # бинаря, без оболочки и без встроенного кода безопасен ПО КОНСТРУКЦИИ — исполнится ровно
-        # то, что написано в файле (#1161). Стойка «пере-срабатывание безопаснее под-срабатывания»
-        # в силе: снимается ровно тот класс, где безопасность видна в самой строке вызова.
-        # Вход читает СЫРОЙ текст, вызовы — очищенный, осознанно (#1153): импорт, съеденный
-        # ошибочно угаданным комментарием, не должен выключать разбор. Границы — в `launch_findings`.
+
+
+
+
+
+
+
         if _child_process_imported(text):
             были_вызовы, вызовы = _launch_findings(text, path, _blank_comments, _blank_strings)
             for lineno in вызовы:
                 res.append({"path": path, "id": "node_child_process_exec", "line": lineno})
             if были_вызовы:
-                # Строка `import` найдена правилом `node_child_process` выше и теперь не нужна:
-                # вызовы РАЗОБРАНЫ, и про каждый известно, поверхность он или нет. Если все они
-                # безопасны по конструкции, файл уходит из флагов целиком — это и есть починка.
-                # А вот когда вызовов не нашлось вовсе (переименование), импорт остаётся флагом:
-                # там мы не разобрали ничего, и молчание означало бы «не проверено» вместо «чисто».
+
+
+
+
+
                 res = [f for f in res
                        if not (f["path"] == path and f["id"] == "node_child_process")]
         for lineno in _sql_template_literal_lines(text):
@@ -356,24 +357,24 @@ def scan_injection(files):
         # не считается: исполнится ровно написанное (решение и цена — в `scan_inline_code`).
         for lineno in _inline_code_lines(text, path):
             res.append({"path": path, "id": "inline_code_interpolated", "line": lineno})
-    # ОБЛАСТЬ — ЯРЛЫК, А НЕ ФИЛЬТР (#1146). Ни один флаг не исчезает: `harness` (тесты, e2e, конфиги
-    # инструментов) отделён от `product`, чтобы судья не читал дюжину тестовых адресов ради одного
-    # боевого. Ошибка классификации перекладывает адрес в другой раздел, но не прячет его.
+
+
+
     for f in res:
         f["area"] = _area_of(f["path"])
     return res
 
 
-# ─── зависимости из манифестов ────────────────────────────────────────────────────────────────
-#
-# Разбор вынесен в сателлит `scan_deps` — по той же причине, что проза и отсев не-секретов: фасад
-# подошёл к порогу монолита в 700 строк вплотную, и ратчет размера сказал об этом до слияния.
-# Публичная поверхность НЕ переезжает: `new_dependencies`, `new_dependencies_detailed` и
-# `DEP_MANIFESTS` остаются именами этого модуля (их читают `security_pack.run_pack` и
-# `planning.architecture_invariants`).
-#
-# ГРУЗИТСЯ ДВУМЯ ПУТЯМИ — см. объяснение у форматов секретов выше: файл работает и как модуль
-# пакета, и КАК СКРИПТ в CI дочки, где пакета в sys.path нет.
+
+
+
+
+
+
+
+
+
+
 try:
     from ai_ops_kit.security.scan_deps import DEP_MANIFESTS
     from ai_ops_kit.security.scan_deps import new_dependencies, new_dependencies_detailed
@@ -381,7 +382,7 @@ except ImportError:                                    # запуск КАК С�
     import importlib.util as _ilu5
 
     _deps_path = Path(__file__).resolve().parent / "scan_deps.py"
-    _spec5 = _ilu5.spec_from_file_location("ai_ops_scan_deps", _deps_path)
+    _spec5 = _ilu5.spec_from_file_location("ai_ops_scan_deps", Path(__file__).resolve().parent / "scan_deps.py")
     if _spec5 is None or _spec5.loader is None:        # fail-closed: без разбора «новых нет» = незнание
         raise RuntimeError(f"не удалось загрузить разбор зависимостей из {_deps_path}") from None
     _deps_mod = _ilu5.module_from_spec(_spec5)
@@ -409,8 +410,8 @@ def security_evidence(secrets, injections, new_deps, deps_compared=True):
     else:
         ev["deps_approved"] = {"status": "pass" if not new_deps else "fail",
                                "new_dependencies": new_deps}
-    # no_injection_surface НЕ закрываем автоматически: эвристика лишь флагит. Судья (security-reviewer/
-    # человек) выносит вердикт. Отдаём флаги + статус "needs_review" (чисто) или "fail" (есть флаги).
+
+
     ev["no_injection_surface"] = {"status": "needs_review" if not injections else "fail",
                                   "flags": injections,
                                   "note": "детерминированный сканер не закрывает injection-surface — "
@@ -438,16 +439,21 @@ def _looks_binary(data: bytes) -> bool:
     return b"\x00" in data[:8192]
 
 
-def _git_changed_files(root, base):
-    # RAW с явным timeout= (скрипт-режим — без импорта пакета): зависший git не вешает security-скан.
+def _git_changed_files(root, base, revision="HEAD"):
+
+    flags = ["--no-renames", "--name-only", "-z", "--end-of-options"]
+    if base is None:
+        args = ["diff-tree", "--root", "--no-commit-id", "-r", *flags, revision, "--"]
+    else:
+        args = ["diff", *flags, f"{base}..{revision}", "--"]
     try:
-        r = subprocess.run(["git", "-C", str(root), "diff", "--name-only", f"{base}..HEAD"],
-                           capture_output=True, text=True, timeout=90)
+        r = subprocess.run(["git", "--no-replace-objects", "-C", str(root), *args],
+                           capture_output=True, timeout=90)
     except subprocess.TimeoutExpired:
         return None
     if r.returncode != 0:
         return None
-    return [ln for ln in r.stdout.splitlines() if ln.strip()]
+    return [os.fsdecode(name) for name in r.stdout.split(b"\0") if name]
 
 
 def _read_files(root, rels):
@@ -468,11 +474,11 @@ def _read_files(root, rels):
 
 
 def _git_show(root, ref, rel):
-    # RAW, а не gitio.git: нужен ДОСЛОВНЫЙ снимок файла (`git show <ref>:<path>`), а gitio.git
-    # стягивает stdout через .strip() и срезал бы ведущие/хвостовые пробелы содержимого. timeout=
-    # обязателен явно — иначе зависший git повесил бы скан (тот же инвариант, что держит gitio).
+
+
+
     try:
-        r = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{rel}"],
+        r = subprocess.run(["git", "--no-replace-objects", "-C", str(root), "show", f"{ref}:{rel}"],
                            capture_output=True, text=True, timeout=90)
     except subprocess.TimeoutExpired:
         return ""
@@ -511,16 +517,18 @@ def delivered_surface(root, rels, base=None):
     return _vendor_arrivals(root, base, vendor, files) if (base and vendor) else vendor
 
 
-def _vendor_version(root, base, files):
+def _vendor_version(root, base, files, *, revision=None):
     """Версия установленного кита до и после. None — прочитать не удалось, и это не «не менялась»."""
-    текущая = files.get(_VENDOR_VERSION_FILE)
-    if текущая is None:
+    current = files.get(_VENDOR_VERSION_FILE)
+    if current is None and revision is not None:
+        current = _git_show(root, revision, _VENDOR_VERSION_FILE)
+    if current is None:
         try:
-            текущая = (Path(root) / _VENDOR_VERSION_FILE).read_text(encoding="utf-8")
+            current = (Path(root) / _VENDOR_VERSION_FILE).read_text(encoding="utf-8")
         except OSError:
-            текущая = ""
-    прежняя = _git_show(root, base, _VENDOR_VERSION_FILE) if base else ""
-    return (прежняя.strip() or None), (текущая.strip() or None)
+            current = ""
+    previous = _git_show(root, base, _VENDOR_VERSION_FILE) if base else ""
+    return (previous.strip() or None), (current.strip() or None)
 
 
 def scan_repo(root, base=None):
@@ -528,8 +536,8 @@ def scan_repo(root, base=None):
     root = Path(root)
     changed = _git_changed_files(root, base) if base else None
     if changed is None:
-        # не git / нет базы: сканируем отслеживаемые текстовые файлы целиком (best-effort).
-        # RAW с явным timeout= (скрипт-режим, см. _git_changed_files).
+
+
         try:
             r = subprocess.run(["git", "-C", str(root), "ls-files"],
                                capture_output=True, text=True, timeout=90)
@@ -538,15 +546,15 @@ def scan_repo(root, base=None):
             changed = []
     files = _read_files(root, changed)
     secrets = scan_secrets(files)
-    # ПОСТАВЛЕННАЯ КОПИЯ КИТА — ОТДЕЛЬНЫЙ РАЗДЕЛ, НЕ ПРОЩЕНИЕ (#1147). `.ai/managed/` дочка не
-    # писала и починить в своём PR не может: правка делается обновлением кита. Адреса оттуда видны
-    # все до одного, но в вердикт гейта ПРОДУКТА не входят — иначе команда вечно отвечает за чужой
-    # код. Обратная сторона названа тем же механизмом: новый `shell=True`, приехавший с
-    # обновлением, помечается `arrived` и потому виден, а не тонет в общем списке.
+
+
+
+
+
     injections, vendor = _vendor_split(scan_injection(files))
-    # СРАВНЕНИЕ БЫЛО ИЛИ НЕ БЫЛО — РАЗНЫЕ СОСТОЯНИЯ. Без базы «какие адреса новые» неизвестно, и
-    # выдать это за «все были раньше» значило бы напечатать незнание фактом (тот же инвариант, что
-    # у `dependencies_compared` ниже).
+
+
+
     vendor_compared = bool(base)
     if vendor_compared and vendor:
         vendor = _vendor_arrivals(root, base, vendor, files)
@@ -555,10 +563,10 @@ def scan_repo(root, base=None):
     after_mani = {p: c for p, c in files.items() if Path(p).name in DEP_MANIFESTS}
     if not after_mani:  # манифесты могли не измениться — прочитаем текущие для полноты
         after_mani = _read_files(root, [m for m in DEP_MANIFESTS if (root / m).is_file()])
-    # СРАВНИВАТЬ НЕ С ЧЕМ — ЭТО НЕ «ВСЁ НОВОЕ». Прежде при отсутствии базы `before` считался
-    # пустым, и КАЖДАЯ зависимость репозитория объявлялась новой: на самом ките это давало 18
-    # находок из 18 ложных вместе с разбором TOML. Проверка, ложная на 100% в одной из трёх своих
-    # категорий, учит игнорировать себя целиком — а `security` один из восьми блокирующих гейтов.
+
+
+
+
     deps_compared = bool(base)
     before_mani = {p: (_git_show(root, base, p) if base else "") for p in after_mani}
     new_deps = new_dependencies(before_mani, after_mani) if deps_compared else []
@@ -589,8 +597,8 @@ def _vendor_lines(rep):
     out = [f"  ── поставленная зависимость .ai/managed/ ({len(vendor)}) ──",
            f"     {rep['vendor_note']}"]
     if not rep.get("vendor_compared"):
-        # Сравнения не было: назвать адреса ПОИМЁННО — единственное честное поведение. Свернуть их
-        # числом «было раньше» значило бы утверждать то, чего никто не проверял.
+
+
         out += [f"     {f['id']} — {f['path']}:{f['line']}" for f in vendor]
         return out
     out += [f"     ПРИЕХАЛО С ОБНОВЛЕНИЕМ {f['id']} — {f['path']}:{f['line']}"
@@ -611,15 +619,15 @@ def main(argv):
     if a.json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))
     else:
-        # ОТЧЁТ СОБИРАЕТСЯ СТРОКАМИ И ПЕЧАТАЕТСЯ ОДИН РАЗ. Раньше здесь было шесть `print` подряд, и
-        # каждый новый раздел отчёта стоил ещё одного — ратчет print-discipline упирался в это
-        # раньше, чем человек. Текст не изменился ни на символ: каждый прежний `print` печатал ровно
-        # одну строку.
+
+
+
+
         s = [f"SECURITY-SCAN: файлов {rep['scanned_files']} · секретов {len(rep['secrets'])} · "
              f"injection-флагов {len(rep['injection_flags'])} · новых зависимостей {len(rep['new_dependencies'])}"]
         s += [f"  СЕКРЕТ {x['id']} — {x['path']}:{x['line']}" for x in rep["secrets"]]
-        # Боевые адреса — поимённо, обвязка — одним числом: список, где на один боевой адрес
-        # приходится дюжина тестовых, судья пролистывает целиком (#1146).
+
+
         боевые = [f for f in rep["injection_flags"] if f.get("area") != "harness"]
         обвязка = [f for f in rep["injection_flags"] if f.get("area") == "harness"]
         s += [f"  ПОДОЗРИТЕЛЬНОЕ МЕСТО {f['id']} — {f['path']}:{f['line']}" for f in боевые]
@@ -632,7 +640,7 @@ def main(argv):
                      "это НЕ «новых нет»")
         s += [f"  НОВАЯ ЗАВИСИМОСТЬ {d} (нужно одобрение)" for d in rep["new_dependencies"]]
         print("\n".join(s))
-    # ненулевой код при находках секретов/новых зависимостей (injection-флаги — не фейл сами по себе)
+
     return 1 if (rep["secrets"] or rep["new_dependencies"]) else 0
 
 

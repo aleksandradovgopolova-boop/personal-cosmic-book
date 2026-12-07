@@ -15,23 +15,23 @@ from ai_ops_kit.gates import gate_executor
 from ai_ops_kit.gates import gate_policy
 
 from ai_ops_kit.engine.pipeline_helpers import (
-    _openspec_validate, _authoring_specs,
+    _openspec_validate, _authoring_specs, _specification_mode, _native_specification_evidence,
     _reviewable_gates, _gate_checklist,
 )
 from ai_ops_kit.engine.pipeline_git import _change_context
 from ai_ops_kit.engine.pipeline_failure import _security_verdict_errors, _evidence_ref_errors
 
-# Ре-экспорт кластера «авторинг + contour-evidence» — вынесен в сателлит `pipeline_authoring`
-# (разрез монолита при потолке размера). Публичная поверхность неизменна: `execution_pipeline`,
-# `pipeline_stages` и тесты по-прежнему импортируют эти имена из `pipeline_evidence`. Сателлит фасад
-# НЕ импортирует — обратного ребра нет.
+
+
+
+
 from ai_ops_kit.engine.pipeline_authoring import (  # noqa: F401 — публичный ре-экспорт
     _install_dependencies, _raw_author_tail, _author_with_retry, _run_spec_authoring,
     _run_authoring, _authored_context, contour_consistency_evidence,
 )
 
 
-def _reevaluate_artifact_evidence(work_root, wid, gate_ids):
+def _reevaluate_artifact_evidence(work_root, wid, gate_ids, signals=None):
     """v3.8.3 reevaluate: пере-вывести evidence артефакт-гейтов из СУЩЕСТВУЮЩИХ на диске артефактов
     (БЕЗ модели) — SHA не менялся, форма уже подтверждена оригинальным прогоном."""
     import yaml as _yaml
@@ -48,25 +48,28 @@ def _reevaluate_artifact_evidence(work_root, wid, gate_ids):
             if isinstance(data, dict) and not mod.check(data):
                 ev[gid] = {"status": "pass", "provided": mod.provided_evidence(data),
                            "evidence": [f".ai/runplan/{wid}/{fname} — форма подтверждена (reevaluate, SHA стабилен)"]}
-        # Причина подавления ЗАПИСАНА (срез engine ратчета 2026-08-12): направление отказа
-        # fail-closed. Нечитаемый или невалидный артефакт НЕ попадает в `ev`, а `ev` — единственный
-        # способ этой функции сказать «гейт закрыт». Значит сбой разбора даёт НЕЗАКРЫТЫЙ гейт, а не
-        # закрытый по ошибке: гейт пересчитается обычным путём. Обратное направление здесь
-        # невозможно по построению — `pass` не умеет добавить `status: pass`.
+
+
+
+
+
         except Exception:  # noqa: BLE001,S110 — сбой разбора артефакта не закрывает гейт (fail-closed)
             pass
     if "specification" in gate_ids:
+        if _specification_mode(work_root) == 'native-spec-first':
+            ev['specification'] = _native_specification_evidence(work_root, wid, signals)
+            return ev
         try:
             _avail, _ok, _ = _openspec_validate(work_root, wid)
             if _avail and _ok:
-                # СИММЕТРИЯ С АВТОРИНГОМ (живой прогон 587). Путь авторинга спеки закрывает
-                # `specification` с ОБОИМИ required_evidence — `openspec_valid` И `requirements_covered`
-                # — на одном основании: `openspec validate --strict OK` (см. _run_spec_authoring,
-                # gate_ev["specification"].provided = ["openspec_valid", "requirements_covered"]).
-                # Здесь, на reevaluate, при ТОМ ЖЕ подтверждении отдавалось только `openspec_valid`,
-                # и гейт падал «бездоказательным pass: не подтверждён requirements_covered» — хотя SHA
-                # стабилен и спека валидна ровно как при авторинге. Правка чисто правку кода (без смены
-                # спеки) роняла specification на reevaluate. Отдаём оба — то же основание, что авторинг.
+
+
+
+
+
+
+
+
                 ev["specification"] = {"status": "pass",
                                        "provided": ["openspec_valid", "requirements_covered"],
                                        "evidence": ["openspec validate --strict (reevaluate, SHA стабилен)"]}
@@ -75,7 +78,7 @@ def _reevaluate_artifact_evidence(work_root, wid, gate_ids):
     return ev
 
 
-def _delivered_files(work_root, revision) -> set:
+def _delivered_files(work_root, revision, base=None) -> set:
     """Файлы, затронутые ДОСТАВЛЕННОЙ правкой на revision. Авторитет — git, не судья.
 
     Тот же источник, что уже использует `_review_security` (git show --name-only). Нужен для
@@ -83,7 +86,8 @@ def _delivered_files(work_root, revision) -> set:
     if not revision:
         return set()
     from ai_ops_kit.engine.pipeline_git import _git
-    rc, names, _ = _git(work_root, "show", "--name-only", "--format=", revision)
+    args = ("diff", "--name-only", base, revision) if base else ("show", "--name-only", "--format=", revision)
+    rc, names, _ = _git(work_root, *args)
     if rc != 0:
         return set()
     return {ln.strip().lstrip("./") for ln in names.splitlines() if ln.strip()}
@@ -126,7 +130,10 @@ def _review_cites_delivered_file(res, delivered, work_root) -> bool:
     for c in res.get("checks") or []:
         if not isinstance(c, dict):
             continue
-        for ev in c.get("evidence") or []:
+        evidence = c.get("evidence") or []
+        if isinstance(evidence, dict):
+            evidence = [evidence]  # опубликованная одиночная форма reviewer-result
+        for ev in evidence:
             f = ev.get("file") if isinstance(ev, dict) else None
             if not f or f.strip().lstrip("./") not in delivered:
                 continue
@@ -135,11 +142,11 @@ def _review_cites_delivered_file(res, delivered, work_root) -> bool:
     return False
 
 
-# СТРУКТУРНО НЕМОЙ ОТВЕТ ПРОВАЙДЕРА-РЕВЬЮЕРА — среда недоступна (вложенный `claude -p` оборвался ДО
-# модели, #160) ИЛИ провайдер вернул ПУСТО (`empty_answer`): вердикта в ответе нет ВОВСЕ, повтор его
-# не родит. Только такой ответ ведёт в handoff (awaiting_reviewer). Это НЕ «дал разбор без вердикта»
-# (проза / `shape_violated` / `refused_by_model`) — тот остаётся НАЗВАННЫМ no-verdict, а не handoff:
-# иначе ЛЮБОЙ no-verdict молча превращался бы в ожидание оркестратора (страж бы ослаб).
+
+
+
+
+
 _PROVIDER_MUTE_REFUSALS = frozenset({"env_unavailable", "empty_answer"})
 
 
@@ -177,8 +184,8 @@ def _gate_ev_from_verdict(gid, g, rv, *, revision, delivered, work_root, valid_i
              "blockers": (res or {}).get("blockers") if isinstance(res, dict) else None,
              "errors": errs or None}
     if errs:
-        # НЕ тихий пропуск. no-verdict -> НАЗВАННЫЙ отказ в gate_ev (взводит reviewer-blocked),
-        # с причиной, которую человек может разобрать (находка поля P0, obs-2026-08-20).
+
+
         ref = gate_executor.evidence_from_no_verdict(
             g, gate_id=gid, stopped=rv.get("stopped"), reads=rv.get("reads"),
             errors=errs, refusal=rv.get("refusal"))
@@ -193,12 +200,12 @@ def _gate_ev_from_verdict(gid, g, rv, *, revision, delivered, work_root, valid_i
     calib_ui = calibrated_enforcement and gid in gate_policy.UI_GATES
     if calib_ui and isinstance(ui_evidence, dict):
         ev_status = (ui_evidence.get(gid) or {}).get("deterministic_status", "not_run")
-    # РУБЕР-ШТАМП ПЕРЕОПРЕДЕЛЁН ЧЕРЕЗ ЭТАЛОН, А НЕ ЧЕРЕЗ read-op СУДЬИ (Fix C для ревьюеров,
-    # 01.09.2026). claude-cli судит из диффа и read-op детерминированно НЕ эмитит — поэтому
-    # вовлечённость определяется тем, СВЕРЕН ли вердикт с ДОСТАВЛЕННЫМ файлом ЧТЕНИЕМ (P0
-    # 04.09.2026): кит сам знает состав правки (`delivered`), САМ читает файл и подтверждает, что
-    # процитированный диапазон строк в нём РЕАЛЕН. Рубер-штампом остаётся pass с И 0 reads, И ни
-    # одной цитатой, подтверждённой чтением доставленного файла. Фабрикация «pass без ничего» — fail.
+
+
+
+
+
+
     if (status == "pass" and blocking and not rv.get("reads")
             and not _review_cites_delivered_file(res, delivered, work_root)):
         entry["closed_as"] = "blocked"
@@ -238,8 +245,85 @@ def _gate_ev_from_verdict(gid, g, rv, *, revision, delivered, work_root, valid_i
              "checks": res.get("checks", []), "evidence": [ev_ref]}, entry)
 
 
+def _human_red_team_input(work_root, path, checksum, expected):
+    """Сверить exact bytes человеческого заключения/логов, не удостоверять имя по JSON.
+
+    Оператор обязан получить checksum по независимому человеческому каналу.
+    Same-model callback сюда не подключён. Привязка не заменяет суждение судьи.
+    """
+    result, artifacts, _, _ = _specialist_input(work_root, path, checksum, expected)
+    return result, artifacts
+
+
+def _specialist_file(path, root):
+    try:
+        return path.resolve().is_relative_to(root) and path.is_file()
+    except RuntimeError as exc:  # Path.resolve сообщает так о циклической ссылке на Python 3.12
+        raise ValueError('невозможно разрешить путь файла специализированного заключения') from exc
+
+
+def _specialist_input(work_root, path, checksum, expected, *, model=False, host_checksum=None):
+    import hashlib
+    from ai_ops_kit.checks import reviewer_result
+    from ai_ops_kit.engine import reviewer_handoff
+    from ai_ops_kit.shared import review_verdict
+    root, path = Path(work_root).resolve(), Path(path)
+    host = None
+    if model:
+        if not re.fullmatch(r'[0-9a-f]{64}', str(expected.get('request_sha256'))):
+            raise ValueError('нет привязки к точному запросу для модели')
+        host, host_checksum = review_verdict.load_model_receipt(expected, expected_sha256=host_checksum)
+        checksum = host['verdict_sha256']
+    keys = {'workitem_id', 'request_id', 'writer_session', 'base_revision', 'reviewed_revision',
+            'source_sha256', 'inputs_sha256', 'artifacts_sha256', 'review_root', 'managed_sha256', 'config_sha256'}
+    if (not isinstance(expected, dict) or not keys.issubset(expected)
+            or expected['review_root'] != str(root)
+            or not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-f]{64}', checksum)):
+        raise ValueError('нет доверенного digest/полной привязки человеческого red-team review')
+    if not _specialist_file(path, root):
+        raise ValueError('недопустимый путь red-team verdict')
+    with path.open('rb') as handle:
+        raw = handle.read(262145)
+    if len(raw) > 262144 or hashlib.sha256(raw).hexdigest() != checksum:
+        raise ValueError('red-team verdict не соответствует доверенным bytes')
+    result = reviewer_result.decode(raw)
+    required = gate_executor.load_gates()['ai_red_team']['required_evidence']
+    kind = 'model' if model else 'human'
+    errors = reviewer_result.check_specialist_red_team(result, required, reviewer_kind=kind)
+    if errors or any(result.get(k) != v for k, v in expected.items()):
+        raise ValueError('; '.join(errors) if errors else 'red-team verdict относится к другому scope')
+    who = result.get('reviewer')
+    invalid = reviewer_handoff._WRITER_IDENTITIES | {expected['writer_session'].casefold(),
+        expected['writer_session'].partition(':')[0].casefold()}
+    if not isinstance(who, str) or not who.strip() or who.strip().casefold() in invalid:
+        raise ValueError('writer/same-runtime не удостоверяет человеческое red-team суждение')
+    artifacts, total = {}, 0
+    for record in result.get('attack_evidence') or []:
+        relative = record['path']
+        artifact = root / relative
+        if Path(relative).is_absolute() or not _specialist_file(artifact, root):
+            raise ValueError('attack evidence должно быть файлом внутри текущего проекта')
+        if relative in artifacts:
+            raise ValueError('повтор attack evidence')
+        with artifact.open('rb') as handle:
+            body = handle.read(4 * 1024 * 1024 + 1)
+        total += len(body)
+        if (len(body) > 4 * 1024 * 1024 or total > 16 * 1024 * 1024
+                or hashlib.sha256(body).hexdigest() != record['sha256']):
+            raise ValueError('attack evidence изменено/превышает предел')
+        artifacts[relative] = record['sha256']
+    if model:
+        if (who != host['reviewer']['session'] or host.get('execution_artifacts') != artifacts):
+            raise ValueError('хост не подтвердил автора суждения или происхождение исполнения свидетельств')
+        if result.get('status') == 'pass' and (result.get('blockers') or
+                any(c.get('status') != 'pass' for c in result['checks'])):
+            raise ValueError('machine pass несовместим с незакрытыми проверками')
+    return result, artifacts, host_checksum, checksum
+
+
 def _consume_handoff_verdicts(work_root, gate_ids, gate_ev, signals, revision, *, child_root=None,
-                              calibrated_enforcement=False, ui_evidence=None):
+                              calibrated_enforcement=False, ui_evidence=None, review_base=None,
+                              human_review_context=None):
     """Потребить ЗАПИСАННЫЕ оркестратором вердикты для ai-review гейтов БЕЗ вызова провайдера.
 
     #570 follow-up (живой прогон 07.09): artifact-first жил ТОЛЬКО внутри `_run_reviews`, а тот
@@ -254,12 +338,12 @@ def _consume_handoff_verdicts(work_root, gate_ids, gate_ev, signals, revision, *
     handoff_root = child_root or work_root
     gates = gate_executor.load_gates()
     valid_ids = set(gates)
-    delivered = _delivered_files(work_root, revision)
+    delivered = _delivered_files(work_root, revision, review_base)
     gate_ev = dict(gate_ev)
     reviews = []
     for gid in _reviewable_gates(gate_ids, signals):
-        # Настоящий pass независимый вердикт не переспоривает; отсутствие/пустой no-verdict — да
-        # (принцип: вердикт-артефакт оркестратора ПЕРЕОПРЕДЕЛЯЕТ пустой no-verdict).
+
+
         if (gate_ev.get(gid) or {}).get("status") == "pass":
             continue
         handoff_rr, _ = reviewer_handoff.load_verdict(handoff_root, gid, revision=revision)
@@ -276,6 +360,32 @@ def _consume_handoff_verdicts(work_root, gate_ids, gate_ev, signals, revision, *
             ev["provenance"] = "JUDGMENT"
         gate_ev[gid] = ev
         reviews.append(entry)
+    if 'ai_red_team' in gate_ids and human_review_context:
+        gid = 'ai_red_team'
+        source = 'host-model-red-team-artifact' if 'host_sha256' in human_review_context else 'human-red-team-artifact'
+        try:
+            context = human_review_context
+            expected = context['scope']
+            if expected['reviewed_revision'] != revision or expected['base_revision'] != review_base:
+                raise ValueError('human red-team context относится к другому диапазону')
+            model = 'host_sha256' in context
+            path = reviewer_handoff.verdict_path(handoff_root, gid)
+            if model:
+                path = path.with_name('ai_red_team.model.reviewer.json')
+            rr, artifacts, _, _ = _specialist_input(work_root, path, context['digests'].get(gid), expected,
+                model=model, host_checksum=context.get('host_sha256'))
+            ev, entry = _gate_ev_from_verdict(gid, gates[gid],
+                {'result': rr, 'stopped': source, 'reads': [], 'denied': [],
+                 'source': source}, revision=revision, delivered=delivered,
+                work_root=work_root, valid_ids=set(gates), signals=signals,
+                calibrated_enforcement=calibrated_enforcement, ui_evidence=ui_evidence)
+            ev['artifact_hashes'] = artifacts
+            gate_ev[gid] = ev
+            reviews.append(entry)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            gate_ev[gid] = {'status': 'fail', 'blockers': ['red-team: ' + str(exc)]}
+            reviews.append({'gate': gid, 'valid': False, 'source': source,
+                            'status': 'fail', 'errors': [str(exc)]})
     return gate_ev, reviews
 
 
@@ -308,30 +418,30 @@ def _run_reviews(reviewer_proposer, work_root, gate_ids, gate_ev, signals, revis
     ro_policy = tool_broker.Policy(level="read-only", child_root=str(work_root))
     reviews = []
     gate_ev = dict(gate_ev)
-    # СРЕЗ engine РАТЧЕТА 2026-08-12: здесь стоял `try: valid_ids = set(gates) except: valid_ids = None`.
-    # Это была ФИКТИВНАЯ защита того же класса, что R-31/R-32: `set()` по словарю бросить не может,
-    # а единственный путь к исключению (`gates: null` в реестре) молча превращал `valid_ids` в None —
-    # и `vrr.check(gate_ids=None)` ПЕРЕСТАВАЛ проверять, существует ли гейт в quality/gates.yaml
-    # (validate_reviewer_result.py:63 — проверка под `gate_ids is not None`). То есть подавление не
-    # спасало от сбоя, а выключало проверку. Сам `load_gates()` выше не обёрнут и падает честно.
+
+
+
+
+
+
     valid_ids = set(gates)
     change_ctx = change_context if change_context is not None else _change_context(work_root, revision)
-    # Fix C для ревьюеров: авторитетный состав доставленной правки (кит, не судья) — для заземления
-    # вердикта, когда read-op не эмитится (claude-cli детерминированно его не даёт).
+
+
     delivered = _delivered_files(work_root, revision)
     for gid in _reviewable_gates(gate_ids, signals):
         if gid in gate_ev:
             continue
         g = gates.get(gid) or {}
         req = g.get("required_evidence", []) or []
-        # Критерии ревьюера (#1183): для code_review — статьи конституции + находки конформанса по
-        # ДОСТАВЛЕННЫМ файлам проверяемого дерева. Один текст на живой промпт и на handoff-запрос.
-        # Состав правки неизвестен (нет ревизии) -> находок не просим: «нет находок» было бы ложью.
+
+
+
         checklist = _gate_checklist(g, root=work_root, changed_files=delivered or None)
-        # ARTIFACT-FIRST (#160 handoff): валидный вердикт оркестратора на ТЕКУЩЕМ SHA -> берём его БЕЗ
-        # вызова провайдера. Валидность (форма + gate + reviewed_revision==revision + writer≠judge)
-        # проверяет load_verdict; ЗАЗЕМЛЕНИЕ pass идёт в _gate_ev_from_verdict тем же путём, что
-        # живой вердикт, поэтому здесь не дублируется и не расходится.
+
+
+
+
         handoff_rr, _ = reviewer_handoff.load_verdict(handoff_root, gid, revision=revision)
         if handoff_rr is not None:
             rv = {"result": handoff_rr, "stopped": "handoff-artifact", "reads": [], "denied": [],
@@ -351,8 +461,8 @@ def _run_reviews(reviewer_proposer, work_root, gate_ids, gate_ev, signals, revis
             # Только БЛОКИРУЮЩИЙ гейт: advisory-гейт всё равно не блокирует, ему handoff не нужен (и
             # это сохраняет named refusal у ux_review — «дал разбор без вердикта» не станет awaiting).
             if _provider_structurally_mute(rv) and bool(g.get("blocking")):
-                # причина едет в handoff человеку/оркестратору: пустой ответ провайдера ≠ недоступность
-                # среды, и подменять одну формулировкой другой значило бы врать о причине.
+
+
                 cause = ("исполнитель ревьюера недоступен в этой среде (сессия Клода, #160)"
                          if rv.get("stopped") == "env-unavailable"
                          else (rv.get("refusal") or {}).get("reason_text")
@@ -361,9 +471,9 @@ def _run_reviews(reviewer_proposer, work_root, gate_ids, gate_ev, signals, revis
                     handoff_root, gid, checklist=checklist, reviewed_revision=revision,
                     changed_files=delivered, blocking=True, required_evidence=req, cause=cause)
                 gate_ev[gid] = aw
-                # entry.status="awaiting_reviewer" (НЕ "fail"): гейт-evidence блокирует (fail), но
-                # это ОЖИДАНИЕ ревью, а не отрицательный вердикт судьи — иначе _hard_stop счёл бы это
-                # reviewer-blocked и остановил бы цепочку.
+
+
+
                 reviews.append({"gate": gid, "stopped": rv.get("stopped"), "reads": rv.get("reads") or [],
                                 "denied": rv.get("denied"), "valid": False, "source": "handoff-request",
                                 "status": "awaiting_reviewer", "closed_as": "awaiting_reviewer",
@@ -434,7 +544,8 @@ def _human_approval_domains_uncovered(approval_root, wid, changed_files, diff_ro
                     if p.strip() not in _CATCH_ALL]
             if not pats:
                 continue
-            matched = [f for f in (changed_files or []) if any(_re.search(p, f) for p in pats)]
+            matched = [f for f in (changed_files or [])
+                       if any(_re.search(p, security_pack.domain_path(f)) for p in pats)]
             if matched:
                 triggered[d["id"]] = matched
     except Exception:  # noqa: BLE001
@@ -475,14 +586,14 @@ def _human_approval_domains_uncovered(approval_root, wid, changed_files, diff_ro
             uncovered.append(dom)
     return uncovered
 
-# Запуск скриптом ОБЪЯСНЯЕТ модуль, а не молчит (ревизия 2026-08-11).
-#
-# Здесь стояло `sys.exit(selftest())`, а сама функция удалена в v3.30 вместе с переносом
-# селфтестов в pytest: любой запуск падал с `NameError`. Просто убрать блок — тоже неверно:
-# модуль остаётся запускаемой точкой входа (`python3 -m ai_ops_kit.engine.pipeline_evidence`), и молчаливый
-# выход с кодом 0 — тот самый дефект «ноль и есть симптом».
-# Поэтому вход делает осмысленную работу — печатает назначение модуля, как `invariants.py`.
-# Проверки модуля — в `tests/unit/`.
+
+
+
+
+
+
+
+
 if __name__ == "__main__":
     print(__doc__)
     print("Проверки этого модуля — в tests/unit/ (pytest), отдельного --selftest нет с v3.30.")

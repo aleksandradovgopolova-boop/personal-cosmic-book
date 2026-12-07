@@ -17,10 +17,10 @@ from ai_ops_kit.shared import gate_dimensions  # карта gate -> продук
 from ai_ops_kit.ui.presenter import _q, message
 from ai_ops_kit.ui.presenter_ceremony import risk_ceremony_line  # связь риск->церемония (спутник)
 
-# Вторая, более крупная группа переводчиков (ход и решения работы) вынесена в модуль-сосед
-# `presenter_report_formatters.py`, чтобы этот файл держался под потолком размера. Реэкспорт
-# оставляет `presenter_formatters.from_bootstrap(...)` и обращения `presenter.from_*` рабочими,
-# а сам импорт — тот не-тестовый потребитель, без которого сосед был бы «построен, но не проведён».
+
+
+
+
 from ai_ops_kit.shared.project_detector import lint_unguarded  # где «линтера нет» = «не нашёл»
 from ai_ops_kit.ui.presenter_report_formatters import (
     code_style_unguarded,
@@ -36,12 +36,12 @@ from ai_ops_kit.ui.presenter_report_formatters import (
 )
 
 
-# ── Переводчики повседневных команд ───────────────────────────────────────────────────────────
-# Слой коммуникации существовал для трёх команд из двенадцати. Остальные печатали внутреннее
-# состояние напрямую — `ONBOARD: стек python · профиль записан …`, `SPECIFY: создан …`,
-# `■ intent: run · понял: QUICK -> workflow QUICK · спецификация L0`, — и настройка «с кем ты
-# говоришь» на них не влияла вовсе. Пользовательское ревью назвало это одним дефектом: чаще всего
-# человек видит именно эти команды, и именно в них он читает лог вместо ответа.
+
+
+
+
+
+
 
 def from_execution_preview(pv: dict) -> dict:
     """`build_preview()` -> UserMessage. «Что я собираюсь сделать» до запуска.
@@ -71,9 +71,9 @@ def from_execution_preview(pv: dict) -> dict:
                      "проверить")
 
     if ctx_error:
-        # ДЕГРАДАЦИЯ ВИДНА НА ВСЕХ ТРЁХ УРОВНЯХ. Прежде сбой сборки контекста давал `агентов 0 ·
-        # ~None ток.` — прогон вслепую выглядел как обычный (137 проглоченных исключений, внешнее
-        # ревью). Продакту тем более нельзя показывать это как норму: он не читает числа.
+
+
+
         return message(
             status="degraded", headline="Могу запустить, но материалы проекта не собрались",
             summary=summary,
@@ -103,9 +103,9 @@ def from_execution_preview(pv: dict) -> dict:
                    next_steps=steps or [_default_step], technical=tech)
 
 
-# Внутреннее имя команды -> то, как её называет человек. Нужно потому, что пробел в профиле надо
-# назвать своими словами: в поле продакт прочитал «не выведены команды ['build', 'lint',
-# 'typecheck', 'test']» — repr списка Python посреди русской фразы.
+
+
+
 _CMD_RU = {"build": "сборки", "test": "тестов", "lint": "линтера", "typecheck": "проверки типов",
            "install": "установки зависимостей", "dev": "запуска", "run": "запуска",
            "format": "форматирования", "e2e": "сквозных тестов"}
@@ -143,7 +143,7 @@ def from_onboarding_profile(prof: dict, written: str) -> dict:
             technical=tech)
 
     what = ", ".join(langs)
-    # format — не пробел проверки (гейт его не гоняет): без форматтера профиль не «неполон»
+
     missing_cmds = sorted({k for s in stacks for k, v in (s.get("commands") or {}).items()
                            if not v and k != "format"})
     # #1183: без линтера — не «не хватает команды», а последствие для кода и совет, что поставить
@@ -166,8 +166,8 @@ def from_onboarding_profile(prof: dict, written: str) -> dict:
                         "с тем, что уже знаю"],
             technical=tech)
     if undetermined:
-        # Остались непереведённые пробелы: назвать их своими словами я не умею, но и умолчать о том,
-        # что профиль неполон, не имею права — «не знаю» не превращается в «в порядке».
+
+
         n = len(undetermined)
         return message(
             status="degraded", headline="Разобрался, но не до конца",
@@ -258,12 +258,12 @@ def from_specification(path, created, level_name, sections, blocking_missing, ne
         tech["не узнал слова"] = ", ".join(unmatched)
     if answer_error:
         tech["запись ответа не удалась"] = str(answer_error)
-    # Исход 3 (#768) + #958 (risk_selects_the_process_not_the_human): провизорность — это внутренний
-    # выбор процесса по тяжести задачи, а НЕ вопрос человеку. В лицо человеку летит простой вопрос
-    # «насколько это крупно и опасно» обычными словами — БЕЗ имён уровней (L0/L1/QUICK/ENGINEERING),
-    # БЕЗ числа разделов и БЕЗ терминов size/risk/эскалация. Точный уровень, разделы и то, что форма
-    # предварительная, остаются в технических деталях (presenter показывает их по запросу) — кит
-    # держит связь «слова тяжести -> уровень процесса» у себя.
+
+
+
+
+
+
     _disclosure = ""
     if spec_provisional:
         tech["форма предварительная"] = (
@@ -285,7 +285,7 @@ def from_specification(path, created, level_name, sections, blocking_missing, ne
     if created:
         _origin = "начата"
     elif n_added:
-        # #958 (risk_selects_the_process_not_the_human): без имени уровня процесса — оно в tech.
+
         _origin = f"уже была — добавила {n_added} {_q(n_added, 'вопрос', 'вопроса', 'вопросов')}"
     else:
         _origin = "уже была"
@@ -301,10 +301,10 @@ def from_specification(path, created, level_name, sections, blocking_missing, ne
                         + " — назови их словами из вопросов ниже")
         steps.append("ответь словами, не открывая файл: " + ask)
         steps.append("потом скажи, что переходим к плану — дальше я работаю сам")
-        # #958 (исход one_input_hides_the_pipeline): точные команды (синтаксис `--answers`,
-        # следующий шаг) — НЕ в лицо человеку. В next_steps остаётся продуктовая формулировка
-        # «ответь словами», а сама механика (и внутренний feature id кит держит на своей стороне)
-        # уезжает в технические детали, которые presenter показывает только по запросу.
+
+
+
+
         if answer_command:
             tech["ответить командой"] = answer_command
         tech["следующий шаг"] = next_command
@@ -341,11 +341,11 @@ def from_discovery_draft(path, created) -> dict:
         technical={"draft": str(path), "создан": bool(created)})
 
 
-# id гейта -> короткая ПРОДУКТОВАЯ фраза о том, ЧТО проверено (#958, исход
-# `verified_is_shown_as_trust_not_gate_list`). Карта ВЫНЕСЕНА в общий нижний слой
-# `ai_ops_kit/shared/gate_dimensions.py`, потому что тот же смысл нужен на пути ПРОГОНА (engine),
-# а engine не вправе импортировать `ui` (обратный импорт запрещён). Здесь — только чтение карты ВНИЗ,
-# поведение `from_review` не меняется.
+
+
+
+
+
 _GATE_PRODUCT_DIMENSION = gate_dimensions.GATE_PRODUCT_DIMENSION
 
 
@@ -362,7 +362,7 @@ def _verified_why(passed_gates) -> tuple:
         return ("Независимая проверка пройдена — смотрел не тот, кто делал работу.", None)
     clause = ("Независимый ревьюер (не тот, кто делал работу) посмотрел и принял: "
               + ", ".join(dims) + ".")
-    # опора доверия честна: заключение ревьюера, не автоматические тесты (инвариант «no false green»)
+
     return clause, ("Это заключение независимого ревьюера, а не автоматических тестов, — но проверял "
                     "не тот, кто делал работу, и потому «замечаний нет» здесь имеет основание.")
 
@@ -385,8 +385,8 @@ def from_review(rep: dict) -> dict:
             "основание": readiness.get("reason") or "—",
             "гейтов на ревью": len(rep.get("reviewable") or []),
             "изменено файлов": changed,
-            # БАЗА РЯДОМ С ЧИСЛОМ: «изменено файлов 0» без базы неотличимо от «база не выбрана»
-            # (заявка #136 — там же справка обещала автоподбор, которого не было).
+
+
             "база дифа": (rep.get("base") or "не выбрана")
                          + (f" ({rep['base_source']})" if rep.get("base_source") and rep.get("base") else "")
                          + (f" — {rep['base_note']}" if rep.get("base_note") else ""),
@@ -417,8 +417,8 @@ def from_review(rep: dict) -> dict:
                            "решение вливать за тобой.",
             next_steps=["можно вливать"], technical=tech)
 
-    # «Вердикта нет» — это либо явный `needs-reviewer`, либо ни одного годного вердикта среди
-    # проведённых ревью. Второй случай важнее: он выглядит как проведённая проверка.
+
+
     no_verdict = verdict == "needs-reviewer" or (
         bool(reviews) and all((r.get("status") or "") in ("", "invalid") for r in reviews))
     if no_verdict:
@@ -431,9 +431,9 @@ def from_review(rep: dict) -> dict:
             technical=tech)
 
     if ready:
-        # #958 (verified_is_shown_as_trust_not_gate_list): в «Проверено» человек видит, ЧТО ИМЕННО
-        # проверено продуктовыми словами, а не число «гейты 3/3»/«замечаний нет». Основание доверять
-        # важнее счётчика; имена гейтов и числа остаются в технических деталях (см. `tech`).
+
+
+
         passed_gates = [r.get("gate") for r in reviews
                         if r.get("status") == "pass" and r.get("valid", True) and r.get("gate")]
         clause, why = _verified_why(passed_gates)
@@ -444,7 +444,7 @@ def from_review(rep: dict) -> dict:
             next_steps=["можно вливать"], technical=tech)
 
     if verdict != "needs-changes":
-        # Незнакомый вердикт — не «всё плохо» и тем более не «всё хорошо»: я его не понимаю.
+
         return message(
             status="degraded", headline="Не понимаю итог проверки",
             summary=f"Проверка вернула незнакомый мне итог: {verdict}.",
@@ -473,8 +473,8 @@ def from_advice(result: dict) -> dict:
 
     eng_recs = list(result.get("recommendations") or [])
 
-    # Технические детали: сперва продуктовые рекомендации с источниками, затем — ЯВНО отделённая
-    # инженерная часть про настройку кита (её лексика — .ai-ops.yaml, CI и т.п. — живёт только тут).
+
+
     tech = {"продуктовых рекомендаций": len(precs)}
     tech.update({f"продукт · {p.get('kind')} {i + 1}":
                  f"{p.get('need')} — {p.get('why')} (источник: {p.get('source')})"
@@ -489,7 +489,7 @@ def from_advice(result: dict) -> dict:
                  f"{r.get('advice')} (источник: {r.get('source')})"
                  for i, r in enumerate(eng_recs)})
 
-    # Инженерная часть подаётся ПОСЛЕ и отдельными словами: «это про настройку кита, не про продукт».
+
     eng_line = (f"отдельно есть заметки про настройку самого кита — это не про продукт, "
                 f"покажу по запросу") if eng_recs else None
 
@@ -507,7 +507,7 @@ def from_advice(result: dict) -> dict:
             why_it_matters=lead.get("why"),
             next_steps=next_steps, technical=tech)
 
-    # Продуктовых рекомендаций нет. Честно различаем «данных не хватает» и «данные есть, срочного нет».
+
     if not enough:
         next_steps = ["заполним продуктовую картину — тогда смогу советовать по продукту"]
         if eng_line:
@@ -528,12 +528,12 @@ def from_advice(result: dict) -> dict:
         next_steps=next_steps, technical=tech)
 
 
-# ── Переводчики внутренних отчётов: чтение состояния проекта ───────────────────────────────────
-# Вторая группа, вынесенная из `presenter.py`: переводчики сырых внутренних отчётов. Здесь осталась
-# её читающая-состояние часть — осмотр репозитория, сверка контуров, здоровье продукта; более
-# крупная часть про ход и решения работы (экономика сессии, первый час, bootstrap, doctor и др.)
-# уехала в модуль-сосед `presenter_report_formatters.py` (реэкспорт в шапке).
-# Поведение не меняется — это тот же шов «внутренние имена внутри, наружу выходит смысл».
+
+
+
+
+
+
 
 def from_repository_understanding(rep: dict) -> dict:
     """`repo_audit.run()` -> UserMessage.
@@ -549,8 +549,8 @@ def from_repository_understanding(rep: dict) -> dict:
     known = ", ".join(k.replace("_", " ") for k, v in rep["reconstructed"].items()
                       if v["status"] in ("verified", "inferred") and v.get("value"))
     human_needed = [c["title"] for c in aud["contours"] if c["needs_human"]]
-    # Противоречие источников истины — не «известно» и не «неизвестно»: кит ВИДИТ факт, но источники
-    # спорят. Это отдельная строка доверия, и её нельзя проглотить в числах контуров.
+
+
     conflicts = rep.get("conflicts") or []
 
     if cls == "NEW_PRODUCT":
@@ -573,15 +573,15 @@ def from_repository_understanding(rep: dict) -> dict:
         steps.append(f"задам {n_q} "
                      + ("короткий " if n_q % 10 == 1 and n_q % 100 != 11 else "коротких ")
                      + _q(n_q))
-    # ОНБОРДИНГ ЗАКАНЧИВАЕТСЯ РАБОТОЙ. Прежде здесь стояло «соберу недостающие материалы и покажу
-    # их тебе на проверку» — обещание, которого кит не выполнял ничем: BOOTSTRAP существовал строкой
-    # в реестре. Теперь названа команда, которая это делает, и она рядом.
+
+
+
     steps.append("соберу первое направление и план из фактов репозитория: ./ai-ops bootstrap")
     if not n_q:
         steps.append("после этого покажу, какую работу имеет смысл взять первой")
 
-    # Противоречие источников поднимается ДО обычного «нужны ответы»: оно требует решения владельца
-    # (какой источник актуален), а не сбора недостающего. Молчаливого выбора кит не делает.
+
+
     conflict_line = None
     if conflicts:
         conflict_line = ("Источники истины противоречат друг другу — сам выбрать актуальный не "
@@ -620,8 +620,8 @@ def from_contour_consistency(rep: dict) -> dict:
     unknown = [f for f in findings if f.get("id") == "unknown_contour"]
 
     if not rep.get("comparable"):
-        # «Сверять нечего» — это не прогресс. Прежде здесь стоял `ok`, и ярлык печатал
-        # «Работа продвинулась» на месте непроведённой проверки.
+
+
         return message(
             status="degraded", headline="Сверять нечего",
             summary="Изменений не предъявлено.",

@@ -23,53 +23,57 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any, TypedDict
 
 PKG = next((_p for _p in Path(__file__).resolve().parents if (_p / "VERSION").is_file()),
             Path(__file__).resolve().parents[1])
 from ai_ops_kit.shared import _bootstrap  # noqa: E402,F401
 
-# _CALL_STATS читаем ЖИВЫМ (drain пересоздаёт список); модуль ре-экспортируется — часть кода
-# импортирует `orchestrator_usage` именно отсюда.
-from ai_ops_kit.providers import orchestrator_usage  # noqa: E402,F401
 
-# --- Ре-экспорт публичной поверхности из сателлитов ------------------------------------------
-# Явный перечень (не `import *`): фасад обязан отдавать КАЖДОЕ перенесённое имя как свой атрибут —
-# внешние импортёры используют их как `orchestrator_providers.X`, в т.ч. приватные с `_`, которые
-# импортируются извне (`_anthropic_call`, `_openai_call`, `_claude_cli_call`, `_MAX_TOKENS`, …).
+
+from ai_ops_kit.providers import orchestrator_usage as orchestrator_usage  # noqa: E402,F401
+
+
+from ai_ops_kit.providers.orchestrator_http import _http_post_json as _http_post_json  # noqa: E402,F401
+from ai_ops_kit.providers.orchestrator_usage import _record_call as _record_call  # noqa: E402,F401
+
+
+
+
+
 from ai_ops_kit.providers.provider_errors import (  # noqa: E402,F401
-    ProviderEnvUnavailableError,
-    ProviderLimitError,
-    _env_unavailable_envelope,
-    _reset_hint,
-    _session_limit,
+    ProviderEnvUnavailableError as ProviderEnvUnavailableError,
+    ProviderLimitError as ProviderLimitError,
+    _env_unavailable_envelope as _env_unavailable_envelope,
+    _reset_hint as _reset_hint,
+    _session_limit as _session_limit,
 )
 from ai_ops_kit.providers.provider_writer_lock import (  # noqa: E402,F401
-    _writer_lock_poll_seconds,
-    _writer_serialization_lock,
-    writer_lock_busy,
-    writer_lock_path,
+    _writer_lock_poll_seconds as _writer_lock_poll_seconds,
+    _writer_serialization_lock as _writer_serialization_lock,
+    writer_lock_busy as writer_lock_busy,
+    writer_lock_path as writer_lock_path,
 )
 from ai_ops_kit.providers.provider_calls import (  # noqa: E402,F401
-    DECLARED_NOT_IMPLEMENTED,
-    DEFAULT_MODELS,
-    OPENAI_COMPATIBLE_VENDORS,
-    _MAX_TOKENS,
-    _anthropic_call,
-    _backoff,
-    _claude_cli_call,
-    _http_post_json,
-    _human_error,
-    _openai_call,
-    _record_call,
-    _response_format_for,
-    _tagged,
-    _transient,
-    for_contract,
-    make_claude_cli_provider,
-    make_openai_provider,
-    make_provider,
-    mock_provider,
+    DECLARED_NOT_IMPLEMENTED as DECLARED_NOT_IMPLEMENTED,
+    DEFAULT_MODELS as DEFAULT_MODELS,
+    OPENAI_COMPATIBLE_VENDORS as OPENAI_COMPATIBLE_VENDORS,
+    _MAX_TOKENS as _MAX_TOKENS,
+    _anthropic_call as _anthropic_call,
+    _backoff as _backoff,
+    _claude_cli_call as _claude_cli_call,
+    _human_error as _human_error,
+    _openai_call as _openai_call,
+    _response_format_for as _response_format_for,
+    _tagged as _tagged,
+    _transient as _transient,
+    for_contract as for_contract,
+    make_claude_cli_provider as make_claude_cli_provider,
+    make_openai_provider as make_openai_provider,
+    make_provider as make_provider,
+    mock_provider as mock_provider,
 )
 
 
@@ -92,11 +96,18 @@ from ai_ops_kit.providers.provider_calls import (  # noqa: E402,F401
 # AI_OPS_PROVIDER_AUTORESOLVE=0 выключает его где угодно явно (selftest-пути ставят именно его).
 
 PROVIDER_AUTORESOLVE_ENV = "AI_OPS_PROVIDER_AUTORESOLVE"
+
+
+
+
+CLAUDE_CLI_EXPERIMENTAL_ENV = "AI_OPS_EXPERIMENTAL_CLAUDE_CLI"
+EXECUTOR_FROZEN_HINT = ("собственный исполнитель кита заморожен: поставьте задачу агенту (Claude Code или "
+                        "Codex) — правила кита в проекте уже подключены")
 _FALSY = {"0", "false", "no", "off", "none", ""}
 _TRUTHY = {"1", "true", "yes", "on"}
 
-# Имя env-переменной с ключом по провайдеру — ИЗ registry/providers.yaml (auth.env[0]).
-# Используется только когда child-конфиг не задал credentials_ref явно.
+
+
 PROVIDER_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
@@ -115,8 +126,28 @@ NO_LIVE_PROVIDER_WARNING = ("живой провайдер не настроен
 
 CLAUDE_BIN_ENV = "AI_OPS_CLAUDE_BIN"
 
+Env = Mapping[str, str]
+Which = Callable[[str], "str | None"]
 
-def claude_lookup(env=None, which=None):
+ProviderResolution = dict[str, Any]
+
+
+class ClaudeLookup(TypedDict):
+    """Где искали `claude` и что нашли: путь (None — не найден) и источник ("named" | "path")."""
+
+    path: str | None
+    where: str
+
+
+class ChildProviders(TypedDict):
+    """providers-секция `.ai-ops.yaml`, сведённая к тому, что проверяемо из движка."""
+
+    default: str | None
+    key_env: dict[str, str]
+    unverifiable: dict[str, str]
+
+
+def claude_lookup(env: Env | None = None, which: Which | None = None) -> ClaudeLookup:
     """Где искали `claude` и что нашли -> {"path": str|None, "where": "named"|"path"}.
 
     ЗАЧЕМ ОТДЕЛЬНАЯ ФУНКЦИЯ, а не `shutil.which` по месту: проверка присутствия и запуск обязаны
@@ -137,8 +168,11 @@ def claude_lookup(env=None, which=None):
     """
     env = os.environ if env is None else env
     if which is None:
-        def which(name, _path=env.get("PATH")):
+        _path = env.get("PATH")
+
+        def _which_in_env(name: str) -> str | None:
             return shutil.which(name, path=_path)
+        which = _which_in_env
     named = str(env.get(CLAUDE_BIN_ENV) or "").strip()
     if named:
         ok = os.path.isfile(named) and os.access(named, os.X_OK)
@@ -146,12 +180,12 @@ def claude_lookup(env=None, which=None):
     return {"path": which("claude"), "where": "path"}
 
 
-def claude_binary(env=None, which=None):
+def claude_binary(env: Env | None = None, which: Which | None = None) -> str | None:
     """Абсолютный путь к `claude` или None. Явное слово владельца (AI_OPS_CLAUDE_BIN) сильнее PATH."""
     return claude_lookup(env=env, which=which)["path"]
 
 
-def claude_found_reason(lookup):
+def claude_found_reason(lookup: ClaudeLookup) -> str:
     """Человеческая причина «чем пойдём» — по ФАКТУ находки, а не по догадке о её источнике."""
     if lookup["where"] == "named":
         return (f"claude CLI взят из {CLAUDE_BIN_ENV}={lookup['path']} "
@@ -159,7 +193,7 @@ def claude_found_reason(lookup):
     return "claude CLI найден в PATH (локальная сессия, API-ключ не нужен)"
 
 
-def claude_missing_message(env=None, extra=""):
+def claude_missing_message(env: Env | None = None, extra: str = "") -> str:
     """Человеческая причина вместо `FileNotFoundError: 'claude'` — с ЗАМЕРОМ, а не с догадкой.
 
     Поле 13.08 и 15.08.2026 (ИИ-Среда): прогон падал этой строкой, и по ней нельзя было отличить
@@ -183,7 +217,7 @@ def claude_missing_message(env=None, extra=""):
             "или попросить офлайн прямо — `--provider mock` (модель не вызывается, правок не будет).")
 
 
-def autoresolve_enabled(env=None) -> bool:
+def autoresolve_enabled(env: Env | None = None) -> bool:
     """Разрешён ли автовыбор провайдера. Явный AI_OPS_PROVIDER_AUTORESOLVE побеждает всегда;
     без него автовыбор выключен под pytest и в CI (офлайн-детерминизм, деньги не тратятся)."""
     env = os.environ if env is None else env
@@ -197,11 +231,11 @@ def autoresolve_enabled(env=None) -> bool:
     return True
 
 
-def _child_providers(root):
+def _child_providers(root: str | os.PathLike[str] | None) -> ChildProviders:
     """providers-секция child-конфига `.ai-ops.yaml`: {default, key_env: {id: ENV_NAME}}.
     Из credentials_ref берём ТОЛЬКО имя env-переменной (env:NAME); secret:-ссылку проверить
     из движка нельзя -> такой провайдер автовыбором не берём (fail-closed, не «вроде бы есть»)."""
-    out = {"default": None, "key_env": {}, "unverifiable": {}}
+    out: ChildProviders = {"default": None, "key_env": {}, "unverifiable": {}}
     if not root:
         return out
     try:
@@ -228,7 +262,8 @@ def _child_providers(root):
     return out
 
 
-def resolve_provider(explicit=None, root=None, env=None, which=None):
+def resolve_provider(explicit: str | None = None, root: str | os.PathLike[str] | None = None,
+                     env: Env | None = None, which: Which | None = None) -> ProviderResolution:
     """Выбрать провайдера для пользовательского прогона. Возвращает словарь-решение:
     {provider, source, reason, warning, autoresolve, checked} — имя провайдера НЕ теряется по
     дороге: вызывающий обязан передать его в make_provider и записать в отчёт прогона.
@@ -238,15 +273,18 @@ def resolve_provider(explicit=None, root=None, env=None, which=None):
     env/which — инъекция окружения и shutil.which (тестируемость без сети и без CLI)."""
     env = os.environ if env is None else env
     which = shutil.which if which is None else which
-    checked = []
+    checked: list[str] = []
 
     if explicit:
-        # ЯВНЫЙ ВЫБОР ЧЕЛОВЕКА НЕ ОСПАРИВАЕТСЯ, НО И НЕ ОСТАЁТСЯ НЕПРОВЕРЕННЫМ (поле 13.08 и
-        # 15.08.2026, ИИ-Среда). Прежде здесь не проверялось ничего: `--provider claude-cli` без
-        # бинаря доводил прогон до вызова модели и ронял его сырым `FileNotFoundError`, уже после
-        # разбора, плана и подготовки дерева. Провайдер остаётся тем, что назвал человек — меняется
-        # только то, что об отсутствии сказано ДО прогона, а не трейсбеком посреди него.
+
+
+
+
+
         warning = None
+        if explicit == "claude-cli":
+            checked.append("claude-cli — экспериментальный исполнитель (#1630): без квалифицированного "
+                           "read-only runtime (#1476) первый вызов модели получит отказ")
         if explicit == "claude-cli" and not claude_binary(env=env, which=which):
             warning = ("выбран claude-cli, но исполняемый файл `claude` не найден — прогон дойдёт "
                        "до вызова модели и остановится. " + claude_missing_message(env=env))
@@ -278,15 +316,20 @@ def resolve_provider(explicit=None, root=None, env=None, which=None):
         else:
             checked.append(f".ai-ops.yaml providers.default={default}: {key_env} отсутствует в env")
 
-    # АВТОВЫБОР СПРАШИВАЕТ ТО ЖЕ, ЧЕМ БУДЕТ ЗАПУСКАТЬ (замер 18.08.2026). Здесь стоял голый
-    # `which("claude")` — тот самый второй взгляд, который `claude_lookup` заводился устранить, и
-    # расхождение осталось живым ровно на пути автовыбора (явный `--provider claude-cli` проверялся
-    # с 17.08, PR #141). Замерено два направления, и оба врали человеку:
-    #   · назван рабочий путь, claude вне PATH (запуск из venv/планировщика) -> `which` пусто ->
-    #     «живого провайдера не нашлось» и mock, то есть «правок не будет» при живом исполнителе;
-    #   · claude в PATH, назван битый путь -> `which` есть -> claude-cli без предупреждения, работа
-    #     зарегистрирована, дерево подготовлено, и прогон умирает на первом вызове модели.
+
+
+
+
+
+
+
+
     _look = claude_lookup(env=env, which=which)
+    if _look["path"] and env.get(CLAUDE_CLI_EXPERIMENTAL_ENV) != "1":
+        checked.append(f"claude CLI найден, но не выбран: {EXECUTOR_FROZEN_HINT} "
+                       f"(эксперимент: {CLAUDE_CLI_EXPERIMENTAL_ENV}=1)")
+        return {"provider": "mock", "source": "fallback", "autoresolve": True,
+                "reason": "исполнитель кита заморожен", "warning": EXECUTOR_FROZEN_HINT, "checked": checked}
     if _look["path"]:
         return {"provider": "claude-cli",
                 "source": "claude-cli-named" if _look["where"] == "named" else "claude-cli-in-path",
@@ -295,10 +338,10 @@ def resolve_provider(explicit=None, root=None, env=None, which=None):
     checked.append(f"{CLAUDE_BIN_ENV}={env.get(CLAUDE_BIN_ENV)} — файла нет или он не исполняемый"
                    if _look["where"] == "named" else "claude CLI не найден в PATH")
 
-    # СОВЕТ ПО ПРИЧИНЕ, А НЕ ОДИН НА ВСЕ СЛУЧАИ: «установите claude CLI» человеку, у которого CLI
-    # стоит и назван, а сломан путь, отправляет чинить не то. Названный путь сильнее PATH осознанно
-    # (иначе кит молча пошёл бы другим исполнителем, чем ему сказали), поэтому здесь именно отказ с
-    # причиной — до прогона, а не посреди него.
+
+
+
+
     warning = (f"назван {CLAUDE_BIN_ENV}={env.get(CLAUDE_BIN_ENV)}, но файла нет или он не "
                "исполняемый → правок не будет; поправьте путь или уберите переменную, чтобы "
                "искать claude в PATH") if _look["where"] == "named" else NO_LIVE_PROVIDER_WARNING
@@ -307,15 +350,15 @@ def resolve_provider(explicit=None, root=None, env=None, which=None):
             "checked": checked}
 
 
-def print_provider_resolution(res, printer=print):
+def print_provider_resolution(res: object, printer: Callable[[str], object] = print) -> None:
     """Громкая печать решения ДО прогона (честность деклараций: скатились в mock — говорим сразу)."""
     if not isinstance(res, dict):
         return
     if res.get("warning"):
-        # ИМЯ ПРОВАЙДЕРА БЕРЁТСЯ ИЗ РЕШЕНИЯ, а не вписано «mock» намертво: предупреждение бывает и
-        # у живого выбора (явный claude-cli без бинаря), и тогда жёсткая строка сообщала владельцу
-        # неправду о том, чем пойдёт прогон. Для прежнего случая (fallback) провайдер и есть mock,
-        # поэтому вывод там не изменился.
+
+
+
+
         printer(f"⚠ провайдер: {res.get('provider')} — {res['warning']}")
         for c in res.get("checked") or []:
             printer(f"  · {c}")
@@ -323,7 +366,7 @@ def print_provider_resolution(res, printer=print):
         printer(f"провайдер: {res.get('provider')} — {res.get('reason')}")
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     print(__doc__)
     return 0
 

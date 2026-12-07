@@ -26,10 +26,10 @@ def build_preview(intent, task, child_root, signals):
     if task:
         signals.setdefault("task_text", task)
     plan = run_plan.build_plan(signals, workitem_id=signals.get("feature"))
-    # v2.107 (finding аудита): единый результат классификации. Раньше router мог решить ENGINEERING,
-    # а preset/Spec-First — QUICK (task_type по умолчанию) -> противоречивый режим (workflow
-    # ENGINEERING, spec L0, review/author off -> закономерный блок). Теперь task_type берём из
-    # РЕШЕНИЯ роутера (base_workflow), и его же используют resolve_flags и spec_levels.
+
+
+
+
     if not signals.get("task_type"):
         signals["task_type"] = plan["base_workflow"]
     flags = resolve_flags(signals)
@@ -37,9 +37,9 @@ def build_preview(intent, task, child_root, signals):
     try:
         bundle = context_compiler.compile_bundle(signals, child_root, plan=plan)
     except Exception as _e:  # noqa: BLE001 — сборка контекста не должна ронять превью...
-        # ...но и молчать о деградации нельзя: с bundle=None превью печатало «агентов 0 · ~None
-        # ток.» как обычный результат, и прогон с несобранным контекстом выглядел нормальным
-        # (показательный случай из внешнего ревью про 137 проглоченных исключений).
+
+
+
         bundle, bundle_error = None, f"{type(_e).__name__}: {_e}"[:200]
     cov = spec_levels.assess(signals)
     wp = atomic_planner.assess(signals, child_root=child_root, bundle=bundle)
@@ -53,13 +53,13 @@ def build_preview(intent, task, child_root, signals):
     if signals.get("secret_boundary") or signals.get("destructive"):
         approvals.append("человек: затронута граница секретов/деструктивное действие")
 
-    # ЭТУ СТРОКУ ЧИТАЕТ ЧЕЛОВЕК. Прежде здесь стояли внутренние имена артефактов — `RunPlan +
-    # оценка без изменений кода`, `RepositoryProfile (стек/команды)`, `Product Health Score`, — и
-    # они выходили наружу через превью, то есть через самое частое сообщение кита. Проверка на
-    # реалистичном дереве показала это первой же строкой ответа.
-    # Формулировка — от первого лица и глаголом (ответ на «что ты сейчас сделаешь»), не существительным.
-    # `run` неоднороден: не каждый workflow кончается pull request'ом. Для RESEARCH итог — не код,
-    # а доказательства и пакет для решения, иначе общий текст поставки был бы утечкой чужого сценария.
+
+
+
+
+
+
+
     if intent == "run":
         expected = ("запущу исследование: превращу вопрос в доказательства и пакет для решения "
                     "(материалы соберу в .research/)" if plan["base_workflow"] == "RESEARCH"
@@ -98,13 +98,26 @@ def build_preview(intent, task, child_root, signals):
                       "rules": (bundle or {}).get("included", {}).get("rules", []),
                       "estimated_tokens": (bundle or {}).get("estimated_tokens"),
                       "context_budget": (bundle or {}).get("context_budget"),
-                      # None здесь означает «контекст не собран», а не «контекст пуст» — разницу
-                      # обязан видеть и человек, и машиночитаемый потребитель превью.
+
+
                       "context_error": bundle_error},
         "approvals_needed": approvals,
         "decomposition_advised": wp["should_decompose"],
         "expected_result": expected,
     }
+
+
+def _show_preview(pv, child_root, a, blocked_on_intake=False):
+    """Одинаковый вывод для dry preview и обычного пути запуска; без dispatch."""
+    from ai_ops_kit.cli.ai_ops_cli import _say, _audience, _print_preview
+    if a.json:
+        print(json.dumps(pv, ensure_ascii=False, indent=2))
+    elif not blocked_on_intake:
+
+        _say(Path(child_root), "from_execution_preview", pv)
+        if _audience(Path(child_root)) != "product":
+            print()
+            _print_preview(pv)
 
 
 def _print_preview(pv):
@@ -145,7 +158,7 @@ def _run_backlog(sub, child_root, signals, js, a=None):
     state = (signals or {}).get("state", "open")
     root = str(child_root)
     if sub not in _BACKLOG_SUBS:
-        # Без подкоманды (или с неизвестной) — назвать, что умеет, а не молча вернуть успех.
+
         msg = ("backlog: операционный разбор GitHub Issues. Подкоманды:\n"
                "  classify    — тип/область/приоритет/атрибуты, каждый вывод с объяснением\n"
                "  dedup       — дубликаты (предлагает объединение) и устаревшие\n"
@@ -209,9 +222,9 @@ def _run_backlog(sub, child_root, signals, js, a=None):
         return 0 if rep.ok else 2
 
     if sub == "merge":
-        # Approval-gated слияние дублей (PR-19/20 «Execute → Require approval»). Пары одобряет
-        # ЧЕЛОВЕК файлом --approved (из детектора они не берутся). Без --apply — dry-run (что закроется,
-        # видно ДО того). Закрывается ТОЛЬКО дубль, канонический остаётся; операция обратима.
+
+
+
         import yaml as _yaml
         from ai_ops_kit.planning import backlog_dedup as _dd
         approved_path = getattr(a, "approved", None) if a is not None else None
@@ -252,7 +265,7 @@ def _run_backlog(sub, child_root, signals, js, a=None):
                 print(f"  {res.reason}")
         return 0 if res.ok or res.dry_run else 2
 
-    # graph
+
     from ai_ops_kit.planning import backlog_depgraph as _dg
     g = _dg.graph_from_backlog(root, state=state)
     if js:
@@ -273,14 +286,14 @@ def _run_backlog(sub, child_root, signals, js, a=None):
 
 def _intent_model(task, child_root, signals, a):
     js = a.json
-    # DISCOVER -> CLASSIFY -> RECONSTRUCT -> AUDIT -> ASK. Понимание репозитория: артефактов
-    # проекта команда не создаёт и ничего не перестраивает.
-    #
-    # ОДИН ФАЙЛ ОНА ВСЁ-ТАКИ ПИШЕТ, и объявить это обязательно: `.ai/project/
-    # onboarding-answers.yaml` — форма, в которую человек впишет ответы. Раньше здесь стояло
-    # «ничего не пишет», а команда писала (это внёс фикс тупика с вопросами), и человек, позвав
-    # `model` просто посмотреть состояние, находил в своём `git status` незнакомый файл.
-    # Заявление приведено к фактам, повторный вызов файл НЕ трогает, если текст тот же.
+
+
+
+
+
+
+
+
     from ai_ops_kit.planning import repo_audit
     from ai_ops_kit.planning import contours as _contours
     try:
@@ -288,30 +301,30 @@ def _intent_model(task, child_root, signals, a):
     except _contours.ModelCorrupt as e:
         print(f"ОШИБКА: {e}")
         return 1
-    # #612 + one-screen: `model --answer <qid> "<value>"` записывает ответ(ы) онбординга без ручной
-    # правки YAML. Флаг ПОВТОРЯЕМ (`--answer a "x" --answer b "y"`) — все ответы пишутся по очереди.
-    # `--why` тоже повторяем, по одному на ответ в порядке; лишние ответы просто без основания.
+
+
+
     if getattr(a, "answer", None):
         whys = list(getattr(a, "why", None) or [])
         for i, pair in enumerate(a.answer):
             why = whys[i] if i < len(whys) else None
             ok, msg = repo_audit.record_answer(child_root, pair[0], pair[1], rep["ask"], why=why)
             print(msg)
-            # Любой невалидный ответ — стоп и ненулевой код: пакет ответов не должен применяться
-            # наполовину, а `--flow` за ним — тем более (мы бы собрали направление по неполным фактам).
+
+
             if not ok:
                 return 2
-        # Без `--flow` — записал и вышел (прежнее поведение, только пакетом ответов).
+
         if not getattr(a, "flow", False):
             return 0
-        # С `--flow` — НЕ ранний return: продолжаем в первый час тем же вызовом. Понимание
-        # ПЕРЕСЧИТЫВАЕМ — записанные ответы обязаны учитываться, иначе first_hour собрал бы
-        # направление по устаревшим фактам (rep выше посчитан ДО записи).
+
+
+
         rep = repo_audit.run(child_root)
-    # ПОБОЧНЫЙ ЭФФЕКТ НЕ ЗАВИСИТ ОТ ФОРМАТА ВЫВОДА и от `--flow`. Форма ответов создаётся в ЛЮБОМ
-    # пути просмотра (обычном И первом часе): первый час не полон без места, куда человек впишет
-    # ответы. Прежде `--flow` короткозамыкал ДО записи формы, и `setup` (шаг первого часа) не
-    # оставлял «ответь на вопросы» — остаток прятался (issue #612).
+
+
+
+
     answers_file = None
     if rep["ask"]["questions"]:
         answers_file = repo_audit.write_question_file(child_root, rep["ask"])
@@ -328,10 +341,10 @@ def _intent_model(task, child_root, signals, a):
         if res.get("stage") != first_hour.BLOCKED_UNDERSTANDING:
             from ai_ops_kit.cli import ai_ops_cli_first_health as _health
             res["health"] = _health.assess(child_root)
-        # Конец первого часа — не строка на экране, которая улетит вверх, а ФАЙЛ с результатом,
-        # который человек может открыть. Пишем только при apply (та же дисциплина, что у bootstrap:
-        # сухой прогон в чужой репозиторий ничего не пишет). None — стадия без результата (дерево
-        # не прочиталось): файла-обманки не создаём.
+
+
+
+
         result_file = first_hour.write_result(child_root, res) \
             if bool(getattr(a, "apply", False)) else None
         if js:
@@ -370,9 +383,9 @@ def _intent_model(task, child_root, signals, a):
             print(f"  {mark} [{q['id']}] {q['ask']}")
             if q["proposal"]:
                 print(f"      предполагаю: {q['proposal']['value']} — подтвердить?")
-        # ВОПРОСАМ НУЖНО МЕСТО. Прежде кит печатал их и завершался: куда отвечать — не сказано,
-        # интерактива нет, человек в тупике на главном шаге первого сценария. И проще всего —
-        # по одному, командой, а не правкой YAML-файла руками (её оставляем как альтернативу).
+
+
+
         if answers_file:
             try:
                 shown = answers_file.relative_to(Path(child_root))
@@ -419,13 +432,13 @@ def _product_risks(root):
 
 def _intent_contract(task, child_root, signals, a):
     js = a.json
-    # Единый объект продукта: агрегирует существующие вычислители (product_templates, contours,
-    # passport_generator) в один контракт. Ничего не пишет и ничего не перестраивает.
+
+
     from ai_ops_kit.planning import artifact_registry as _AR
     from ai_ops_kit.planning import product_contract
-    # Здоровье и риски считает intelligence (слой ВЫШЕ planning) — поэтому их считает CLI (может звать
-    # вниз) и ВПРЫСКИВАЕТ в контракт. band уже в вокабуляре green/yellow/red/unknown; нет данных ->
-    # unknown/not_computed (честно), а не выдуманное зелёное.
+
+
+
     health = _product_health_report(child_root)
     risks = _product_risks(child_root)
     try:
@@ -462,19 +475,19 @@ def _intent_contract(task, child_root, signals, a):
 
 def _intent_products(task, child_root, signals, a):
     js = a.json
-    # Флит-операции над реестром продуктов. Подкоманда — первым словом (как у `backlog`):
-    #   products           — сводный вердикт по всему флоту (только чтение);
-    #   products register  — добавить/обновить ТЕКУЩИЙ репозиторий в реестре флота (запись).
-    # Подробная карточка ОДНОГО продукта — это `ai-ops contract`, запущенный в его репозитории:
-    # модель CLI передаёт один токен задачи + путь, поэтому inspect-по-id отдельной командой пока нет
-    # (функция product_registry.inspect() есть для программного вызова и будущего флага).
+
+
+
+
+
+
     from ai_ops_kit.planning import product_registry
     sub = (task or "").strip()
 
     if sub == "register":
-        # Регистрируем ТЕКУЩИЙ репозиторий (child_root). Реестр флота — центральный файл оператора
-        # ($AI_OPS_PRODUCTS), иначе products.yaml рядом. Так `cd продукт && ai-ops products register`
-        # накапливает флот в одном файле.
+
+
+
         reg_path = product_registry._default_registry(Path(child_root)) or (Path(child_root) / "products.yaml")
         res = product_registry.register(reg_path, Path(child_root).resolve())
         if js:
@@ -503,8 +516,8 @@ def _intent_products(task, child_root, signals, a):
         print("или создайте вручную: kind: product-registry, products: [{id, name, path}].")
         return 1
 
-    # Живое здоровье по каждому продукту считаем ЗДЕСЬ (CLI видит intelligence) и передаём во флот
-    # картой id->отчёт: planning не тянет intelligence вверх. Нет метрик у продукта -> band=unknown.
+
+
     health_map = {}
     _data = product_registry.load(reg_path)
     for _p in (_data.get("products", []) if isinstance(_data, dict) else []):
@@ -531,13 +544,15 @@ def _intent_products(task, child_root, signals, a):
             print(f"  {mark} {r['id']} ({r['name']}): {r['verdict']} "
                   f"[артефакты={r['worst_artifact_state']}, "
                   f"контуры={'ok' if r['contours_ok'] else 'неполны'}, health={r['health_band']}]")
+        if "kit" in r:
+            print(f"    {product_registry.render_kit_state(r['kit'])}")
     return 0
 
 
 def _intent_inspect(task, child_root, signals, a):
     js = a.json
-    # Карточка одного продукта флота по id. id — единственный токен задачи (модель CLI отдаёт один).
-    # health/risks считает CLI и впрыскивает вниз — как в `contract`.
+
+
     from ai_ops_kit.planning import product_registry
     pid = (task or "").strip()
     if not pid:
@@ -596,8 +611,8 @@ def _intent_plan(task, child_root, signals, a):
         (fdir / "context-bundle.yaml").write_text(
             yaml.safe_dump(bundle, allow_unicode=True, sort_keys=False), encoding="utf-8")
     except Exception as _ce:  # noqa: BLE001 — план не должен рушиться из-за контекста...
-        # ...но деградация обязана быть видна: без бандла оценка пакета уходит на дефолты,
-        # а context-bundle.yaml не пишется — молча это выглядит как обычный план.
+
+
         bundle = None
         ctx_error = f"{type(_ce).__name__}: {_ce}"[:200]
     cov = spec_levels.assess_from_artifacts(signals, child_root, wid)
@@ -642,7 +657,7 @@ def _intent_session(task, child_root, signals, a):
     if js:
         print(json.dumps({"snapshot": snap, "recommendation": rec}, ensure_ascii=False, indent=2))
     else:
-        # Простой текстовый вывод без presenter (функция from_session_snapshot не реализована)
+
         print("Session Snapshot:")
         for k, v in snap.items():
             print(f"  {k}: {v}")

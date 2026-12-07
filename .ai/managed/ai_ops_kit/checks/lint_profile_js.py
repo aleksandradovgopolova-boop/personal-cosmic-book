@@ -40,7 +40,7 @@ JS_EXT = ("js", "jsx", "mjs", "cjs")
 TS_EXT = ("ts", "tsx", "mts", "cts")
 BASE_CONFIGS = ("eslint.config.js", "eslint.config.mjs", "eslint.config.cjs",
                 "eslint.config.ts", "eslint.config.mts", "eslint.config.cts")
-# Откуда берётся naming-convention: мета-пакет typescript-eslint или сам плагин.
+
 _TS_SOURCES = (
     ("typescript-eslint", 'import tseslint from "typescript-eslint";',
      'tseslint.plugin.rules["naming-convention"]'),

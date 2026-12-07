@@ -19,7 +19,7 @@ STAGES = ["discovery", "definition", "ux", "architecture", "delivery",
           "analytics", "documentation", "release", "monitoring", "adoption", "retrospective"]
 STATUSES = {"planned", "draft", "done", "declined"}
 FEATURE_STATUSES = {"planned", "in-progress", "released", "retired"}
-# Профили (v2.3): скоуп стадий объявляется явно в feature.profile — это не молчаливый пропуск.
+
 PROFILES = {
     "full": STAGES,
     "lean": ["discovery", "definition", "delivery", "analytics", "retrospective"],
@@ -27,17 +27,17 @@ PROFILES = {
 
 
 
-# ── Долг доказательства поставки ──────────────────────────────────────────────────────────────
-# Правило «`released` требует SHA-verified DeliveryReceipt» появилось в 3.27.4. У репозиториев,
-# выпускавших функции ДО этого, доказательства нет и восстановить его нечем: `sha_verified` ставится
-# только сверкой записанного DeliveryIntent с remote, а интента тогда не записывали. Подделать флаг
-# нельзя — это переопределение проверенного факта, ровно то, что кит запрещает.
-#
-# Поэтому отсутствие доказательства признаётся ОТДЕЛЬНЫМ состоянием: `.ai/project/
-# delivery-proof-debt.yaml` говорит «доказательства нет», а не «доказательство есть». Для функций из
-# этого списка находка перестаёт валить прогон, но НЕ исчезает: она остаётся долгом с числом и в
-# `doctor`, и в выводе валидатора. «Не знаю» не превращается в «в порядке» — оно перестаёт
-# блокировать то, что закрыть нечем.
+
+
+
+
+
+
+
+
+
+
+
 DEBT_REL = ".ai/project/delivery-proof-debt.yaml"
 
 
@@ -143,11 +143,11 @@ def validate_dir_full(feature_dir: Path):
             fail(f"стадия '{st}' достигнута (current_stage={stage}, profile={profile}), "
                  "но артефактов для неё нет")
 
-    # finding обкатки 6: released ⇒ должно быть доказательство поставки. Кит не видит код
-    # в произвольном репо, но честный прокси — released при НУЛЕ done-артефактов = дрейф
-    # «reality/blueprint разошлись» (фича помечена выпущенной, а сделанного нет).
-    # v3.27.4 WP5: feature.status=released требует SHA-verified DeliveryReceipt, а не просто done-артефакт.
-    # Done-артефакт может быть problem statement из discovery — это не доказательство поставки.
+
+
+
+
+
     if feature.get("status") == "released":
         any_done = any(e.get("status") == "done"
                        for entries in artifacts.values() if isinstance(entries, list)
@@ -156,28 +156,28 @@ def validate_dir_full(feature_dir: Path):
             fail("feature.status=released, но ни один артефакт не 'done' — нет доказательства "
                  "поставки (reality/blueprint дрейф; пометьте реальные артефакты done или снимите released)")
 
-        # Политика 2026-09-21: DeliveryReceipt требуем ТОЛЬКО если процесс фичи включает стадию
-        # delivery. Ключ — стадия `delivery` в РЕШЁННЫХ required-стадиях профиля (тот же набор
-        # `set(PROFILES[profile])`, по которому reached_required пересекает per-stage проверки выше,
-        # см. ~:112). Фича, чей profile НЕ содержит delivery, никогда не заявляла поставку — и
-        # требовать доказать её нельзя (иначе кит выдаёт ложную «докажи доставку» лёгким/руками
-        # веденным фичам). Ключ — именно членство стадии, а НЕ имя профиля: lean-фича, реально
-        # прошедшая delivery (delivery ∈ lean), доказательство приносит как прежде.
-        #
-        # ПРИМЕЧАНИЕ (честно): оба текущих профиля (full, lean) содержат delivery, поэтому для
-        # сегодняшних фич поведение НЕ меняется — исключение сработает лишь для профиля/фичи, чьи
-        # required-стадии delivery не включают. Это делает правило самосогласованным, а не громким.
-        # Гейт намеренно на членстве в профиле, а не на reached_required: released-фича, застрявшая
-        # на ранней стадии (current_stage < delivery), обязана доказательство иметь как и раньше —
-        # это тот же дрейф reality/blueprint, что ловит проверка any_done и долг доказательства.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         if "delivery" in set(PROFILES[profile]):
-            # v3.27.4 WP5: проверяем наличие SHA-verified DeliveryReceipt
-            # РЕАЛЬНЫЙ приёмник, куда пишут ВСЕ продюсеры (engine/_deliver, _reconcile_pending_delivery):
-            # features/<id>/delivery-outbox/<delivery_id>.receipt.yaml. Раньше проверка читала только
-            # исторические запасные пути (delivery-receipt.yaml, .ai/runtime/delivery/<id>/receipt.yaml),
-            # куда никто не пишет, — и честно доставленная функция всё равно валилась. Читаем outbox
-            # ПЕРВЫМ (тот же порядок, что и канонический reader lifecycle.work_view), потом запасные.
-            # Слой checks зависит только от stdlib+pyyaml и не импортирует вверх — glob делаем на месте.
+
+
+
+
+
+
+
             outbox_dir = feature_dir / "delivery-outbox"
             outbox_receipts = (sorted(outbox_dir.glob("*.receipt.yaml"))
                                if outbox_dir.is_dir() else [])
@@ -187,21 +187,21 @@ def validate_dir_full(feature_dir: Path):
                 feature_dir.parent.parent / ".ai" / "runtime" / "delivery" / feature.get("id", "") / "receipt.yaml",
             ]
             receipt_found = False
-            # «НЕТ РАСПИСКИ» И «НЕ СМОГ ПРОЧИТАТЬ РАСПИСКУ» — РАЗНЫЕ ОТВЕТЫ (ревизия 2026-08-11).
-            # Прежде здесь стоял `except Exception: pass`, и битый YAML/нечитаемый файл давал ровно то
-            # же сообщение, что отсутствие файла: «нет SHA-verified DeliveryReceipt». Блокировка при
-            # этом срабатывала (fail-closed сохранялся), но владельцу называли НЕВЕРНУЮ причину — он шёл
-            # создавать расписку, которая уже лежит рядом сломанной. Это тот же класс, что инвариант
-            # `unknown` != `not_changed`: недоказанное обязано называться недоказанным, а не отсутствующим.
+
+
+
+
+
+
             unreadable = []
             for rp in receipt_paths:
                 if rp.exists():
                     try:
                         receipt = yaml.safe_load(rp.read_text(encoding="utf-8"))
                     except (OSError, yaml.YAMLError) as exc:
-                        # Узкие типы намеренно: ожидаемый отказ — это ввод-вывод или разбор. Любое
-                        # другое исключение здесь — дефект валидатора, и он обязан всплыть, а не
-                        # маскироваться под «расписки нет».
+
+
+
                         unreadable.append(f"{rp.name}: {type(exc).__name__}")
                         continue
                     if receipt and receipt.get("kind") == "DeliveryReceipt" and receipt.get("sha_verified") is True:
@@ -216,8 +216,8 @@ def validate_dir_full(feature_dir: Path):
                         "Требуется DeliveryReceipt с sha_verified=true (PR смержён, SHA совпадает с "
                         "remote)." + _why)
                 if str(feature.get("id")) in _debt_ids(feature_dir):
-                    # Историческая поставка: доказательства нет и восстановить его нечем. Долг признан
-                    # явно (см. DEBT_REL) — находка остаётся видимой, но прогон не валит.
+
+
                     debt(_msg + " Признано долгом: функция выпущена до появления требования "
                                 "(закрывается следующей настоящей доставкой или записью SHA владельцем).")
                 else:

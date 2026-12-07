@@ -26,16 +26,16 @@ from pathlib import Path
 from ai_ops_kit.shared import argv_command
 from ai_ops_kit.shared.gitio import git
 
-# Ведущие присваивания, которые в allowlist-режиме запрещены: они меняют не аргументы, а то, ЧТО
-# исполнится под разрешённым именем — какой файл найдётся (`PATH=. pytest` запускает ./pytest из
-# репо), что подгрузится до main (LD_PRELOAD, NODE_OPTIONS, PYTHONPATH…), какой шелл/пейджер/
-# редактор/хелпер позовёт сам инструмент (GIT_*, npm_config_*, SHELL, PAGER), откуда он прочтёт
-# конфиг, способный всё это задать (HOME, XDG_CONFIG_HOME -> ~/.gitconfig, ~/.npmrc).
-# ПОЧЕМУ ЧЁРНЫЙ СПИСОК, А НЕ БЕЛЫЙ: легитимные команды тестов несут произвольные имена
-# (`CI=1`, `NODE_ENV=test`, `DJANGO_SETTINGS_MODULE=…`, `FOO=1`), и белый список ломал бы их без
-# выигрыша в главном — какой бинарь запустится, allowlist проверяет отдельно. ЧЕСТНО: список —
-# известные векторы подмены загрузки, а не исчерпывающий перечень; сам allowlist — сужение
-# поверхности входных бинарников, не песочница (см. SANDBOX_SHELL_ALLOWLIST).
+
+
+
+
+
+
+
+
+
+
 _RISKY_ASSIGNMENT_NAMES = frozenset({
     "PATH", "IFS", "ENV", "BASH_ENV", "SHELL", "SHELLOPTS", "BASHOPTS", "CDPATH", "PS4",
     "HOME", "XDG_CONFIG_HOME", "PAGER", "EDITOR", "VISUAL",
@@ -43,7 +43,7 @@ _RISKY_ASSIGNMENT_NAMES = frozenset({
     "PYTHONEXECUTABLE", "PYTHONPLATLIBDIR",
     "NODE_OPTIONS", "NODE_PATH", "PERL5LIB", "PERL5OPT", "PERLLIB", "RUBYOPT", "RUBYLIB",
     "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
-    # тулчейны сборки: компилятор/обёртка/раннер — это исполняемый файл, заданный переменной
+
     "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTDOC",
     "GOFLAGS", "GOENV", "GOTOOLCHAIN", "CC", "CXX", "LD",   # LD — точное имя, LD_* — префикс ниже
     "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "MAKEFLAGS", "MFLAGS", "MAKEFILES",
@@ -76,8 +76,8 @@ def _normalize(cmd):
     без push-credentials, изоляция сети и ФС — в контейнере, сужение входных бинарников —
     в allowlist-режиме (он оба вектора выше ловил и до этой правки)."""
     s = (cmd or "").replace('"', "").replace("'", "")
-    # Продолжение строки shell УДАЛЯЕТ, не заменяет пробелом: `cur\`↵`l` исполняется как `curl`.
-    # Пробел здесь давал бы `cur l` — денайлист снова не видел бы слова (поймано тестом).
+
+
     s = re.sub(r"\\\r?\n", "", s)
     return re.sub(r"\\(.)", r"\1", s)  # escape перед обычным символом: shell его съест
 
@@ -138,22 +138,22 @@ def _allowlist_denial(cmd, allowlist):
     return None
 
 
-# v2.63 (adversarial-review finding): denylist по именам дыряв (пропускал голый _KEY,
-# DATABASE_URL/DSN/JWT/PAT…). Переход на ALLOWLIST: в shell-команду модели попадает ТОЛЬКО
-# явно безопасное окружение; всё остальное (включая любые секреты под любыми именами) режется.
+
+
+
 _ENV_ALLOW_EXACT = {
-    # базовое окружение оболочки/сборки
+
     "PATH", "HOME", "LANG", "LANGUAGE", "TZ", "TERM", "SHELL", "USER", "LOGNAME",
     "HOSTNAME", "PWD", "OLDPWD", "TMPDIR", "TEMP", "TMP", "SHLVL",
-    # тулчейны (не секреты)
+
     "NODE_ENV", "CI", "PYTHONPATH", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE",
     "VIRTUAL_ENV", "LD_LIBRARY_PATH", "GOPATH", "GOCACHE", "GOROOT", "JAVA_HOME",
     "CARGO_HOME", "RUSTUP_HOME", "PIP_CACHE_DIR", "npm_config_cache", "COLUMNS", "LINES",
-    # НЕ-секретный контекст GitHub Actions (его отсутствие ломает build/test) — токены сюда НЕ входят
+
     "GITHUB_SHA", "GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_REPOSITORY", "GITHUB_RUN_ID",
     "GITHUB_RUN_NUMBER", "GITHUB_WORKSPACE", "GITHUB_ACTIONS", "GITHUB_HEAD_REF",
     "GITHUB_BASE_REF", "GITHUB_EVENT_NAME",
-    # base_url провайдера — не секрет (ключ OPENAI_COMPATIBLE_API_KEY НЕ в allowlist -> режется)
+
     "OPENAI_COMPATIBLE_BASE_URL", "GITHUB_API_URL",
 }
 _ENV_ALLOW_PREFIX = ("LC_", "XDG_")
@@ -255,7 +255,7 @@ def _fs_snapshot(root, policy):
     """Состояние до shell-операции: HEAD + грязные пути + игнорируемые под protected. None -> неприм."""
     if not getattr(policy, "shell_path_guard", False):
         return None
-    # нечего защищать -> не платим двумя git status за каждую shell-операцию (петля делает их десятки)
+
     if not policy.protected and not (getattr(policy, "shell_scope_guard", False) and policy.write_scope):
         return None
     st = _porcelain(root)
@@ -292,8 +292,8 @@ def _shell_violations(root, policy, pre):
         if pre_ignored.get(rel) != tup:              # новый или изменённый на месте
             touched.add(rel)
             ignored_pre[rel] = rel in pre_ignored
-    # вынос содержимого ИЗ запрещённого пути: целевая сторона переноса тоже подлежит откату,
-    # иначе `git mv security/x public/x` оставлял бы копию снаружи и обход работал бы.
+
+
     carried = {new: old for old, new in renames
                if policy.path_violation(old, check_scope=check_scope) and new in touched}
     violations = []
@@ -338,10 +338,10 @@ def _revert_violations(root, pre, head_now, violations):
                     fp.unlink()
                     undone["removed"].append(rel)
                 elif fp.is_dir():
-                    # с -uall сюда попасть не должно; если попали — не молчим (тихий no-op в
-                    # security-откате хуже отказа: он выглядел бы как успешный откат)
+
+
                     undone["failed"].append(f"{rel}: каталог, автоматический откат не выполнен")
-                # путь уже отсутствует -> откатывать нечего, это не ошибка
+
             except OSError as e:
                 undone["failed"].append(f"{rel}: {e}")
     return undone

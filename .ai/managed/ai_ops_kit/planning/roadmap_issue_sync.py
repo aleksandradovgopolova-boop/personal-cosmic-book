@@ -29,7 +29,7 @@ _LEGACY_WORK_TITLE_RE = re.compile(r"^\[([A-Za-z0-9_-]+)\]")
 _LEGACY_WORK_RE = re.compile(r"Работа\s+`([^`]+)`")
 
 _HZ_HUMAN = {"now": "Сейчас", "next": "Следующий результат"}
-# Человекочитаемые заголовки направлений; неизвестному — сам slug.
+
 DIRECTION_TITLES = {
     "checks-that-run": "Каждая объявленная проверка реально исполняется",
     "green-means-checked": "«Зелёное» не врёт под нагрузкой",
@@ -43,9 +43,9 @@ DIRECTION_TITLES = {
     "uiux-standard-as-product": "UI/UX-стандарт как продукт",
 }
 _OPEN_WORK = {"todo", "in_progress"}
-# Работа, ждущая ЖИВОГО прогона владельца: не назначается writer'у (issue-подзадачу под неё не
-# заводим), но и «работ нет» про направление с такой работой — неправда. Показываем её в теле эпика
-# отдельной строкой, чтобы эпик не молчал о том, что под ним есть незакрытая работа-замер.
+
+
+
 _WAITING_WORK = {"waiting_on_owner"}
 
 
@@ -125,8 +125,8 @@ def _work_key(goal: str, work_id: str) -> str:
     return f"work:{goal}:{work_id}"
 
 
-# Исход в заголовке эпика, когда у направления нет человекочитаемого названия (только slug):
-# статичный, а не со счётчиком — заголовки заведённых issue сверка не переписывает.
+
+
 _EPIC_FALLBACK_OUTCOME = "направление роадмапа достигнуто целиком"
 
 
@@ -174,8 +174,8 @@ def epic_body(goal: str, horizon: str, reached: int, total: int,
               "`roadmap sync-issues`, правки руками она перезапишет.")
     extra: list[str] = []
     if waiting:
-        # Работа-замер ждёт живого прогона владельца — не writer'а. Показываем отдельно от подзадач,
-        # чтобы не выдать её за назначаемую работу и не молчать о ней («работ нет» было бы неправдой).
+
+
         extra.append("### Ждёт owner-прогон")
         for w in waiting:
             reason = _one_line(w.get("waiting_on") or "")
@@ -194,9 +194,9 @@ def epic_body(goal: str, horizon: str, reached: int, total: int,
 
 
 def work_body(goal: str, work: dict) -> str:
-    # Ссылка на эпик — по slug направления, не по номеру: номер эпика может появиться позже
-    # (эпик заводится вторым), а тело работы должно быть стабильным ради идемпотентности. Связь
-    # «эпик → подзадача» несёт task-list в теле эпика — именно его GitHub рисует как sub-issue.
+
+
+
     wid = work["id"]
     title = _one_line(work.get("title") or wid, limit=300)
     what = (f"Работа `{wid}` под направлением-эпиком `{goal}`: {title}. "
@@ -256,14 +256,14 @@ def sync(report: dict, plan_items: list[dict], client: Client, apply: bool = Fal
     for iss in existing:
         k = parse_key(iss)
         if k is not None:
-            # Открытая перекрывает закрытую при коллизии ключа: сверяем с живой.
+
             if k not in by_key or iss.state == "open":
                 by_key[k] = iss
 
     plan = SyncPlan()
     desired_keys: set[str] = set()
 
-    # 1) Подзадачи-работы: создаём/усыновляем, чтобы знать их номера для тел эпиков.
+
     work_number: dict[str, int | None] = {}
     for goal, _hz, _r, _t, _m in directions:
         for w in works_by.get(goal, []):
@@ -287,7 +287,7 @@ def sync(report: dict, plan_items: list[dict], client: Client, apply: bool = Fal
                         client.edit(cur.number, body)
                     plan.actions.append(Action("update", key, title, cur.number))
 
-    # 2) Эпики направлений: тело ссылается на номера подзадач.
+
     for goal, hz, reached, total, missing in directions:
         key = _epic_key(goal)
         desired_keys.add(key)
@@ -304,7 +304,7 @@ def sync(report: dict, plan_items: list[dict], client: Client, apply: bool = Fal
                 client.edit(cur.number, body)
             plan.actions.append(Action("update", key, title, cur.number))
 
-    # 3) Устаревшие: наши issue (с ключом roadmap-sync) вне желаемого — закрыть (цель/работа ушла).
+
     for key, iss in by_key.items():
         if iss.state == "open" and key not in desired_keys:
             if apply:

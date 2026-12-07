@@ -27,26 +27,26 @@ def _is_dir_safe(p):
         return False
 
 
-# ── Фасад владельца (P1 №8/№9 ревью): МАЛЕНЬКАЯ поверхность из 7 действий поверх 34 intents ─────────
-# Владелец говорит НАМЕРЕНИЕМ человеческим языком; 34 intents остаются рабочей механикой и в лицо не
-# лезут (их показывает `ai-ops help --all`). Это СЛОЙ поверх INTENTS, а не замена: len(INTENTS) === 34,
-# каждый intent вызывается как раньше. Порядок глаголов ФИКСИРОВАН владельцем и не переставляется.
-# Поля записи:
-#   intents    — на какие внутренние намерения/пути ложится глагол; первое — первичное (см. `mode`);
-#   mode       — "primary" (первичный intent) | "all" (владельческий обзор: все intents по очереди);
-#   needs_task — нужен ли текст задачи (для меню и тестов);
-#   label      — человеческое описание ОДНОЙ строкой (смысл, без внутренних терминов).
-# Как каждый глагол реально запускается — в `facade_plan`/`_dispatch_human_action`:
-#   • research — НЕ intent: запуск RESEARCH-воркфлоу движком через `run` с task_type=research
-#     (workflows.yaml: selection_criteria.task_type включает 'research'; ai_route выбирает RESEARCH ->
-#     вопрос -> доказательства EV-* -> пакет решения DP-* в .research/).
-#   • start/check/release — переписываются на внутренние intents (check — обзор из трёх, read-only).
-#   • work   — имя совпадает с intent-проекцией, поведение РАЗНОЕ: `work show <id>` — read-only
-#     проекция (intent), `work "<текст>"` — фасадное «делай» -> run. Различаем по подкоманде.
-#   • review — `review` (без «all») идёт в intent `review` (конкретное изменение, ВКЛЮЧАЯ
-#     безопасность — отдельного security-глагола нет). `review all` — полный обзор продукта сейчас
-#     (как ночной, по требованию): cli зовёт intelligence.nightly_review.run_nightly ВНИЗ по слоям.
-#   • feedback — существующий intent `feedback` (мета-канал о самом ките), обычный разбор.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 HUMAN_ACTIONS = {
     "research": {"intents": ("run",),                     "mode": "primary", "needs_task": True,
                  "label": "запускаю исследование: превращаю вопрос в доказательства и пакет решения"},
@@ -55,7 +55,7 @@ HUMAN_ACTIONS = {
     "check":    {"intents": ("status", "inbox", "next"),  "mode": "all",     "needs_task": False,
                  "label": "где мы и можно ли двигаться: статус, что ждёт решения, что дальше"},
     "work":     {"intents": ("run", "do"),                "mode": "primary", "needs_task": True,
-                 "label": 'делай:  ai-ops work "что нужно"  (сначала показывает план; --execute — выполнить)'},
+                 "label": 'делай:  ai-ops work "что нужно"  (показывает план; выполняет агент — Claude Code или Codex)'},
     "review":   {"intents": ("review",),                  "mode": "primary", "needs_task": False,
                  "label": "проверь, можно ли выпускать и почему — включая безопасность "
                           "(review all — полный обзор продукта сейчас)"},
@@ -67,7 +67,15 @@ HUMAN_ACTIONS = {
 }
 
 
-# ── Диспетч фасада владельца (7 действий поверх INTENTS) ───────────────────────────────────────────
+def _add_execution_arguments(parser):
+    """Параметры штатного запуска, общие для фасадных действий."""
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--runtime", default="claude-code",
+                        help="фактический runtime проектной сессии (передаётся штатному движку)")
+    parser.add_argument("--session", help="идентификатор проектной сессии runtime")
+
+
+
 def _first_nondir(rest):
     """Первый позиционный токен, который НЕ флаг и НЕ каталог репозитория, нижним регистром.
 
@@ -165,9 +173,9 @@ def _dispatch_human_action(argv, run_main):
     if verb not in HUMAN_ACTIONS:
         return None
     rest = argv[1:]
-    # `review all` — обзор продукта (вызов функции, не переписывание в intent).
+
     if verb == "review" and _first_nondir(rest) == "all":
-        # убрать сам маркер `all` из позиционных (каталог, если был, останется)
+
         return _review_all([t for t in rest if t.strip().lower() != "all"])
     plan = facade_plan(argv)
     if plan is None:

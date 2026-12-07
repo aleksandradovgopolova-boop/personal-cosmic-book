@@ -1,24 +1,15 @@
 #!/usr/bin/env python3
-"""Единый git-хелпер (v3.0.13, блок C самоаудита) — ОДИН источник вызова git для `ai_ops_kit/`.
+"""Единый Git-вход: run/git возвращают strip-вывод и rc=124 при timeout.
 
-Прежде идентичная функция `_git` (rc, stdout.strip(), stderr.strip()) была скопирована в 7 модулях,
-и НИ ОДНА не задавала timeout: зависший git-субпроцесс (сеть/lock/hook) вешал весь прогон навсегда.
-Здесь — один вызов с таймаутом по умолчанию; при таймауте возвращается rc=124 (соглашение GNU timeout)
-и понятный stderr, а не блокировка.
-
-Плоский слой `tools/` снят в 4.0 — единственный вход к git теперь пакет `ai_ops_kit/`, а инвариант
-«ни одного неограниченного git-субпроцесса» держит структурный тест `tests/contracts/test_no_unbounded_git.py`.
-
-`git(root, *args)` — форма `git -C <root> <args...>`; `run(args, cwd=…)` — остальные формы (clone,
-команды с `cwd=` вместо `-C`), которым `-C <root>` не подходит. Обе стягивают stdout/stderr через
-`.strip()`; где вывод нужен ДОСЛОВНО (`git show <ref>:<path>`) или значима ведущая колонка
-(`git status --porcelain`), вызывай git raw с явным `timeout=` — так задумано, тест это допускает.
-
-CLI: gitio.py --selftest
+raw_group сохраняет точный вывод, завершает собственную POSIX-группу и учитывает
+ребёнка; timeout поднимает TimeoutExpired. История переноса — Change Brief #1434.
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
+import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -26,7 +17,116 @@ from pathlib import Path
 GIT_TIMEOUT_DEFAULT = 90   # сек: обычные plumbing-команды завершаются мгновенно; потолок против зависаний
 
 
-def run(args: list[str], *, cwd: str | Path | None = None, timeout: int = GIT_TIMEOUT_DEFAULT) -> tuple[int, str, str]:
+_EXIT_GRACE = 0.5   # сек: сколько ждать завершения ребёнка, ответившего на killpg ESRCH/EPERM
+
+
+def _exited(process: subprocess.Popen[str]) -> bool:
+    """Завершился ли ребёнок — с коротким ожиданием: на macOS EPERM приходит посреди выхода."""
+    try:
+        process.wait(timeout=_EXIT_GRACE)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _windows_job() -> tuple[ctypes.CDLL, int]:
+    """Private non-inheritable job. Closing its last handle terminates every member."""
+    if sys.platform != "win32":
+        raise OSError("Windows Job Object requires Windows")
+    from ctypes import wintypes
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
+                    ("flags", wintypes.DWORD), ("min_set", ctypes.c_size_t), ("max_set", ctypes.c_size_t),
+                    ("max_processes", wintypes.DWORD), ("affinity", ctypes.c_size_t),
+                    ("priority", wintypes.DWORD), ("scheduling", wintypes.DWORD)]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [("basic", BasicLimits), ("io_counters", ctypes.c_uint64 * 6),
+                    ("memory_limits", ctypes.c_size_t * 4)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    limits = ExtendedLimits()
+    limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        error = ctypes.WinError(ctypes.get_last_error())
+        kernel.CloseHandle(job)
+        raise error
+    return kernel, job
+
+
+def _raw_windows(args: list[str], cwd: str | Path | None, timeout: float,
+                 binary: bool) -> subprocess.CompletedProcess:
+    """Assign a waiting launcher before it can spawn Git (including Git for Windows shims)."""
+    if sys.platform != "win32":
+        raise OSError("Windows Git launcher requires Windows")
+
+    command = ["git", *args]
+    kernel, job = _windows_job()
+    closed = False
+    try:
+        process = subprocess.Popen([sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+                                    "--windows-job-git", *args],
+                                   cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=not binary, encoding=None if binary else "utf-8")
+        try:
+
+            handle = kernel.OpenProcess(0x0100 | 0x0001, False, process.pid)  # SET_QUOTA | TERMINATE
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                if not kernel.AssignProcessToJobObject(job, handle):
+                    raise ctypes.WinError(ctypes.get_last_error())
+            finally:
+                kernel.CloseHandle(handle)
+            stdout, stderr = process.communicate(b"1" if binary else "1", timeout=timeout)
+        finally:
+            kernel.CloseHandle(job)
+            closed = True
+            process.kill()  # also removes the waiting launcher if assignment failed
+            with process:
+                process.wait()
+    finally:
+        if not closed:
+            kernel.CloseHandle(job)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def raw_group(args: list[str], *, cwd: str | Path | None = None,
+              timeout: float = GIT_TIMEOUT_DEFAULT, binary: bool = False) -> subprocess.CompletedProcess:
+    """Дословный вывод, конечное ожидание и cleanup собственной POSIX Git-группы."""
+    if sys.platform == "win32":
+        return _raw_windows(args, cwd, timeout, binary)
+    with subprocess.Popen(["git", *args], cwd=cwd, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=not binary, start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+
+
+
+
+                if not _exited(process):
+                    raise
+            process.wait()
+    return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+
+
+def run(args: list[str], *, cwd: str | Path | None = None, timeout: int = GIT_TIMEOUT_DEFAULT,
+        env: dict[str, str] | None = None) -> tuple[int, str, str]:
     """git <args...> (без подстановки `-C`) -> (returncode, stdout.strip(), stderr.strip()).
 
     Для форм, не сводимых к `git -C <root>`: `git clone <src> <dst>` и команды, задающие рабочий
@@ -34,34 +134,21 @@ def run(args: list[str], *, cwd: str | Path | None = None, timeout: int = GIT_TI
     (124, '', reason), а не блокировка."""
     try:
         r = subprocess.run(["git", *args], cwd=(str(cwd) if cwd is not None else None),
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return 124, "", f"git timeout {timeout}s: {' '.join(str(a) for a in args)[:120]}"
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
-def git(root: str | Path, *args: str, timeout: int = GIT_TIMEOUT_DEFAULT) -> tuple[int, str, str]:
+def git(root: str | Path, *args: str, timeout: int = GIT_TIMEOUT_DEFAULT,
+        env: dict[str, str] | None = None) -> tuple[int, str, str]:
     """git -C <root> <args...> -> (returncode, stdout.strip(), stderr.strip()). Таймаут -> (124, '', reason)."""
-    return run(["-C", str(root), *args], timeout=timeout)
+    return run(["-C", str(root), *args], timeout=timeout, env=env)
 
 
 def committed_changed_files(root: str | Path, sha: str) -> list[str]:
-    """Файлы, изменённые коммитом sha относительно его первого родителя. -> [path] (пусто при ошибке).
-
-    ПЕРЕЕХАЛА СЮДА 2026-08-12 из `engine/pipeline_git.py`, где называлась `_committed_changed_files`
-    и была ПРИВАТНОЙ — а `gates/regression_evidence` импортировал её по приватному имени через
-    границу пакета. Такой доступ не описан ни одним интерфейсом: он и есть та неявная связность,
-    из-за которой менять кусок системы небезопасно — локального контекста не хватает, чтобы узнать,
-    кто ещё зависит от твоего `_`-имени. Функция — чистый git-запрос, её место рядом с остальными
-    обёртками над git.
-
-    `-z` ОБЯЗАТЕЛЕН, а не украшение. При `core.quotePath` (включён по умолчанию) git отдаёт
-    не-ASCII имена в escape-кавычках: `"context/product/\320\236..."`. Такой путь не совпадает ни с
-    одним сигнальным паттерном, и гейт связности превращал `changed` в `not_changed` — утверждение
-    вместо признания. Для русскоязычного продукта это отменяло гейт целиком. `-z` отдаёт имена как
-    есть, разделённые NUL, и попутно снимает вторую дыру: путь с переводом строки или запятой больше
-    не распадается.
-    """
+    """Пути коммита от первого родителя; -z сохраняет не-ASCII и переводы строк."""
     if not sha:
         return []
     rc, out, _ = git(root, "diff", "--name-only", "-z", f"{sha}~1", sha)
@@ -125,8 +212,8 @@ def resolve_base(root: str | Path, base_ref: str | None) -> dict:
             br = dref.strip().split("refs/remotes/origin/", 1)[-1]
             return {"base_ref": br, "base_sha": sha.strip(), "source": "remote-default",
                     "mode": "auto", "resolved": True}
-    # сюда попадаем только при detached HEAD без upstream и без origin/HEAD. Честный отказ:
-    # 'HEAD' не ветка, а контракт резолвера требует именно ветку.
+
+
     if cur == "HEAD":
         return {"base_ref": None, "resolved": False, "mode": "auto",
                 "reason": "detached HEAD без upstream и origin/HEAD — база не ветка; "
@@ -135,7 +222,40 @@ def resolve_base(root: str | Path, base_ref: str | None) -> dict:
             "reason": "не удалось определить base автоматически (нет текущей ветки/upstream/remote-default)"}
 
 
+def _windows_git(args: list[str]) -> Path:
+    """Select Git from an absolute inherited PATH entry outside the working project."""
+    cwd = Path.cwd().resolve()
+    roots = [cwd]
+    if args[:1] == ["-C"] and len(args) > 1:
+        roots.append((cwd / args[1]).resolve())
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if entry.startswith('"') and entry.endswith('"'):
+            entry = entry[1:-1]
+        directory = Path(entry)
+        if not directory.is_absolute() or any(directory.is_relative_to(root) for root in roots):
+            continue
+        try:
+            candidate = (directory / "git.exe").resolve(strict=True)
+            if candidate.is_file() and not any(candidate.is_relative_to(root) for root in roots):
+                return candidate
+        except (OSError, RuntimeError):
+            continue
+    raise FileNotFoundError("git.exe отсутствует в абсолютных каталогах PATH вне проекта")
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--windows-job-git"]:
+
+        if sys.platform != "win32" or not (sys.flags.isolated and sys.flags.no_site):
+            return 2
+        if sys.stdin.buffer.read(1) != b"1":
+            return 2
+        try:
+            executable = _windows_git(argv[1:])
+        except OSError as exc:
+            sys.stderr.buffer.write((str(exc) + "\n").encode("utf-8"))
+            return 2
+        return subprocess.call([str(executable), *argv[1:]], stdin=subprocess.DEVNULL)
     ap = argparse.ArgumentParser(prog="gitio.py")
     ap.add_argument("--selftest", action="store_true")
     ap.parse_args(argv)          # разбор ради проверки аргументов; результат не нужен

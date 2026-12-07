@@ -16,11 +16,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-# Ре-экспорт вынесенных обработчиков и хелперов: их резолвят по имени `ai_ops_cli_intents`
-# как `ai_ops_cli` (диспетч/регистрация), так и тесты. Соседи не импортируют этот модуль
-# на верхнем уровне, поэтому цикла нет.
+
+
+
 from ai_ops_kit.cli.ai_ops_cli_product import (  # noqa: F401 — ре-экспорт для вызывающих/тестов
-    build_preview, _print_preview, _BACKLOG_SUBS, _run_backlog, _intent_model, _product_health_report, _product_risks, _intent_contract, _intent_products, _intent_inspect, _intent_plan, _intent_session,
+    build_preview, _print_preview, _show_preview, _BACKLOG_SUBS, _run_backlog, _intent_model, _product_health_report, _product_risks, _intent_contract, _intent_products, _intent_inspect, _intent_plan, _intent_session,
 )
 from ai_ops_kit.cli.foundation_proposal import run_intent as _intent_propose  # noqa: F401 — оркестратор `propose`
 from ai_ops_kit.cli.ai_ops_cli_lifecycle import (  # noqa: F401 — ре-экспорт для вызывающих/тестов
@@ -44,7 +44,7 @@ def _work_positionals(child_root, a):
     каталогом (подкоманда и id работы каталогами не бывают), и получаем [sub, id] в любом порядке
     вызова. -> (sub, work_id)."""
     def _is_dir(p):
-        # Не-путь (в т.ч. слишком длинный текст) = не каталог; is_dir() кидает OSError, не False (#161).
+
         try:
             return Path(p).is_dir()
         except OSError:
@@ -64,7 +64,7 @@ def _intent_work(task, child_root, signals, a):
     root = Path(child_root)
     sub, work_id = _work_positionals(root, a)
     if sub not in _WORK_SUBS or not work_id:
-        # Без подкоманды/id — назвать, что умеет, а не молча вернуть успех (тот же принцип, что backlog).
+
         msg = ("work: единая проекция работы по id (только чтение). Подкоманда:\n"
                "  show <id>   — карточка: стадия, ветка, кто ведёт, области, зависимости, "
                "артефакты, решения — сведено из заявки/реестра/графа/плана\n"
@@ -82,16 +82,16 @@ def _intent_work(task, child_root, signals, a):
     else:
         print(presenter.render(presenter.from_work_view(view),
                                audience=presenter.audience_from_config(root)))
-    # Код возврата — нашлась ли работа хоть в одном источнике: сведено -> 0; ни одного источника -> 2.
+
     return 0 if view.get("sources") else 2
 
 
 
-# ── ai-ops readout (#545): ЕДИНЫЙ пост-релизный путь одним вызовом ─────────────────────────────────
-# PRR -> verify_analytics_runtime -> outcome-проекция -> один вердикт. Обработчик проб-свободен: он
-# только читает (через оркестратор post_release_loop) и печатает; ничего в дочку не пишет и никакой
-# goal.outcome не флипает. Оркестратор живёт в пакете `cli` осознанно — только слой entrypoints вправе
-# звать И intelligence (event_arrival), И validation (оба валидатора PRR/outcome); см. его докстринг.
+
+
+
+
+
 def _readout_docs(a):
     """Загрузить опциональные OutcomeContract/OutcomeReadout из путей флагов. -> (contract, readout)."""
     from ai_ops_kit.cli import post_release_loop
@@ -123,17 +123,17 @@ def _intent_readout(task, child_root, signals, a):
         if aud != "product":
             print()
             print(post_release_loop.render(result))
-    # Код возврата — ГОТОВНОСТЬ РЕКОМЕНДОВАТЬ ВЫПУСК, а не «всё зелено»: приход событий подтверждён
-    # (partially_verified) -> 0; аналитика ещё не поступила или сигнал негативный -> 1 (честно, что
-    # рекомендовать выпуск нечем). Флип исхода цели ждёт реального выпуска (см. post_release_loop).
+
+
+
     return 0 if result.get("verdict") == "partially_verified" else 1
 
 
-# ── ai-ops graph (Knowledge Graph как ЗАПРАШИВАЕМАЯ технология) ────────────────────────────────────
-# Тонкий слой ПОВЕРХ существующего: сборщик — intelligence/knowledge_graph (ниже, зависимость вниз);
-# целостность — validation/validate_knowledge_graph (тот же слой entrypoints, звать вправе только
-# cli). Обработчик проб-свободен: строит граф из plan.yaml+FL+blueprint и печатает продуктовым
-# языком; в дочку пишет ТОЛЬКО `build --apply` (knowledge/graph.yaml).
+
+
+
+
+
 _GRAPH_SUBS = ("build", "trace", "gaps", "questions")
 
 
@@ -151,7 +151,7 @@ def _graph_positionals(a, child_root):
     root = Path(child_root).resolve()
     for index in reversed(range(len(args))):
         value = args[index]
-        # Удаляем корень один раз: относительное имя может совпадать с командой.
+
         if (len(args) > 1 or value not in _GRAPH_SUBS) and Path(value).resolve() == root:
             args.pop(index)
             break
@@ -252,12 +252,12 @@ def _intent_graph(task, child_root, signals, a):
     graph = kg.build_graph(root)
     integrity = _validate_graph_integrity(graph, root)
     if integrity:
-        # Целостность важнее ответа: строить вывод на битом графе — врать. Называем ПОСЛЕДСТВИЕ.
-        # НЕ подавляем отказ: сырые ошибки валидатора остаются на месте, exit 1 остаётся — мы лишь
-        # ДОБАВЛЯЕМ диагноз. Если среди ошибок есть рассинхрон СЛОВАРЯ ТИПОВ (узел с неизвестным
-        # типом / запрещённая связь), самая вероятная причина — установленный реестр типов отстал
-        # от сборщика. Для одних лишь висящих ссылок (порча данных проекта) подсказку «обнови кит»
-        # НЕ даём: это был бы ложный диагноз.
+
+
+
+
+
+
         from ai_ops_kit.validation import validate_knowledge_graph as vkg
         skew = vkg.classify_errors(integrity).get("has_type_vocab_error", False)
         remediation = (
@@ -303,23 +303,23 @@ def _intent_graph(task, child_root, signals, a):
             _graph_help(js)
             return 2
         result = kg.trace(graph, feature)
-        # РЕАЛЬНЫЙ outcome (сдвиг метрики после релиза) + следующий шаг по уроку — из контракта фичи.
-        # Граф чист от validation; вердикт из чисел считает этот слой (см. _feature_measured_outcome).
+
+
         measured_outcome, next_action = _feature_measured_outcome(root, feature)
         if measured_outcome is not None:
             result["measured_outcome"] = measured_outcome
             if next_action:
                 result["next_action"] = next_action
             if measured_outcome.get("measured"):
-                # Замер снят: «нет outcome / нечем измерить» больше не пробел — исход есть и измерен.
+
                 result["gaps"] = [g for g in (result.get("gaps") or [])
                                   if "targets" not in g and "measured-by" not in g]
         if js:
             print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         else:
             print(presenter.render(presenter.from_graph_trace(result), audience=aud))
-        # Код возврата — есть ли ПРОБЕЛЫ: полная цепочка с измеренным исходом -> 0, иначе 1 (честно,
-        # что ценность функции ещё не подтверждена измеримым результатом). Узла нет в графе -> 2.
+
+
         if result.get("verdict") == "unknown":
             return 2
         return 0 if not result.get("gaps") else 1
@@ -328,9 +328,9 @@ def _intent_graph(task, child_root, signals, a):
         if not feature:
             _graph_help(js)
             return 2
-        # Тот же связанный граф; поля из связанных первоисточников (аудитория/гипотеза/…) читает
-        # фасад (у него диск), обход графа остаётся без диска. Реальный исход и следующий шаг — из
-        # контракта фичи (числа считает этот слой), чтобы вопросы 8 и 10 отвечались измеренным.
+
+
+
         source = kg.feature_life_source(graph, feature, root)
         measured_outcome, next_action = _feature_measured_outcome(root, feature)
         result = kg.answer_ten_questions(graph, feature, source=source,
@@ -340,12 +340,12 @@ def _intent_graph(task, child_root, signals, a):
             print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         else:
             print(presenter.render(presenter.from_graph_questions(result), audience=aud))
-        # Код возврата: нет узла -> 2; все десять отвечены -> 0; иначе 1 (история собрана не целиком).
+
         if result.get("verdict") == "unknown":
             return 2
         return 0 if result.get("complete") else 1
 
-    # gaps
+
     result = kg.gaps(graph)
     if js:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
@@ -386,5 +386,5 @@ def _intent_scorecard(task, child_root, signals, a):
     else:
         print(presenter.render(presenter.from_scorecard(scorecard),
                                audience=presenter.audience_from_config(root)))
-    # Код возврата: вся карта измерена -> 0, иначе 1 (честно: часть карты ещё «не измерено»).
+
     return 0 if not scorecard.get("unmeasured_count") else 1

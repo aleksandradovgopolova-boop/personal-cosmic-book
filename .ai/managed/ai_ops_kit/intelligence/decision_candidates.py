@@ -42,7 +42,7 @@ from typing import Iterable
 
 from ai_ops_kit.intelligence import outcome_insight
 
-# Состояния гипотезы, при которых решение назрело: гипотеза НЕ подтверждена (в отличие от `confirmed`).
+
 _HYPOTHESIS_UNCONFIRMED = ("refuted", "inconclusive")
 
 
@@ -101,14 +101,14 @@ def _decision_candidate(feature_id: str, contract: dict, readout: dict,
     name = _feature_name(contract, feature)
 
     if reason == "hypothesis_unconfirmed":
-        # Повод — НЕПОДТВЕРЖДЁННАЯ ГИПОТЕЗА (цель могла быть формально взята). Действие/обоснование —
-        # ПРО ГИПОТЕЗУ, НЕЗАВИСИМО от того, что insight успешной ветки не None: успешный next_action
-        # («Закрепить результат…», «метрика дошла до цели») здесь читался бы поздравлением, а не решением.
+
+
+
         action, because = _hypothesis_action_because(readout, evaluation)
         confidence = None
     else:
-        # `underperformed`: реальный `failed` → insight-путь верен (обоснование про недобор из петли
-        # исхода, «потому что метрика … цель не взяла»). derive_insight на failed инсайт даёт всегда.
+
+
         insight = outcome_insight.derive_insight(contract, readout, evaluation)
         if insight is not None:
             base = outcome_insight.propose_candidate_work(insight, contract, readout)
@@ -127,7 +127,7 @@ def _decision_candidate(feature_id: str, contract: dict, readout: dict,
         "schema_version": 1,
         "kind": "CandidateWork",
         "id": f"cand-decision-{feature}",
-        # Оформлено РЕШЕНИЕМ, а не техзадачей: «решить следующий шаг», а конкретное действие — внутри.
+
         "title": f"Решить следующий шаг по фиче «{name}»: {action}",
         "type": "decision",               # DRAFT-метка; приёмка переводит её в словарь плана
         "owner_role": "product-manager",
@@ -178,8 +178,8 @@ def project_decision_candidates(items: Iterable) -> dict:
             continue                       # без контракта исхода нет — считать нечего
         considered += 1
         if not isinstance(readout, dict) or not readout:
-            # Контракт есть, замер (outcome-readout) не снят — решать пока не по чему. Это «ещё не
-            # измерено», а не «met» и не «решать нечего»: называем фичу и причину, кандидата НЕ даём.
+
+
             not_measured.append({
                 "feature": _text(feature_id) or "feature",
                 "reason": "контракт результата есть, а замер (outcome-readout) ещё не снят — "
@@ -188,11 +188,11 @@ def project_decision_candidates(items: Iterable) -> dict:
             continue
         reason = _decision_reason(readout, evaluation)
         if reason is None:
-            # Решать нечего по гипотезе. Но «нечего» бывает двух РАЗНЫХ видов, и их нельзя смешивать:
-            #   * замер РЕАЛЬНЫЙ и цель взята (verdict met) → продукт действительно ок — молчим;
-            #   * замер снят, но НЕ сравним с целью (verdict unknown: нечисловой контракт или нет
-            #     measured.value/measured_at) → это НЕ «ок», а «ещё не измерено». Молча пропустить
-            #     значило бы выдать неизмеренное за «всё хорошо» — ровно то, против чего T3.
+
+
+
+
+
             ev = evaluation if isinstance(evaluation, dict) else {}
             if not bool(ev.get("is_real_measurement")):
                 not_measured.append({

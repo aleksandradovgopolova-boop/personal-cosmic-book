@@ -64,3 +64,7 @@ __pycache__/
 # СОЗНАТЕЛЬНО НЕ ВНЕСЕНО: `.ai/generated/` (манифест зовёт его isolated, но некоторым
 # репозиториям сгенерированные команды runtime нужны в истории — это решение владельца) и
 # `.ai/project/report-history/` (её коммитит workflow ai-ops-record: это история эффекта).
+
+# Локальные журналы установки и проектных сессий.
+.ai/runtime/setup/
+.ai/runtime/sessions/

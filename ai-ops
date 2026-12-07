@@ -11,6 +11,28 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 managed="$here/.ai/managed"
 
+if [ "${1:-}" = update ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      -h | --help)
+        echo "Использование: ./ai-ops update [--in-place] [--refresh-ci] [--force] [--allow-downgrade] [--allow-untagged]"
+        echo "Обновить Кит согласно политике проекта. --in-place применяет изменения в рабочей копии."
+        exit 0
+        ;;
+      update | --in-place | --refresh-ci | --force | --allow-downgrade | --allow-untagged) ;;
+      *)
+        # #1637: неизвестный флаг — отказ до клона кита и любых изменений, а не настоящее обновление.
+        echo "ОТКАЗ: ./ai-ops update не знает $arg — ничего не изменено. Справка: ./ai-ops update --help" >&2
+        if [ "$arg" = --dry-run ]; then
+          echo "Посмотреть, что придёт, без изменений: ./ai-ops check-update" >&2
+        fi
+        exit 2
+        ;;
+    esac
+  done
+  cd "$here"
+fi
+
 if [ ! -d "$managed" ]; then
   echo "AI Ops в этом репозитории не установлен (нет .ai/managed)." >&2
   exit 2
@@ -29,12 +51,16 @@ fi
 # пригодности. AI_OPS_PYTHON — явное слово владельца, оно сильнее перебора.
 find_python() {
   if [ -n "${AI_OPS_PYTHON:-}" ]; then
-    if "$AI_OPS_PYTHON" -c 'import yaml' 2>/dev/null; then echo "$AI_OPS_PYTHON"; return 0; fi
+    if "$AI_OPS_PYTHON" -c 'import yaml' 2>/dev/null; then
+      echo "$AI_OPS_PYTHON"
+      return 0
+    fi
     return 1
   fi
   for cand in python3 python3.14 python3.13 python3.12 python; do
     if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import yaml' 2>/dev/null; then
-      echo "$cand"; return 0
+      echo "$cand"
+      return 0
     fi
   done
   return 1
@@ -78,7 +104,10 @@ export PYTHONPATH="$managed:$PYTHONPATH"
 # переменная окружения -> типовое место клона. Если не нашли — говорим прямо, а не молчим.
 find_installer() {
   for cand in "$AI_OPS_HOME/installer/ai_ops.py" "$HOME/ai-ops-kit/installer/ai_ops.py"; do
-    [ -f "$cand" ] && { echo "$cand"; return 0; }
+    [ -f "$cand" ] && {
+      echo "$cand"
+      return 0
+    }
   done
   return 1
 }
@@ -102,32 +131,70 @@ try:
 except Exception as e:
     print('', end=''); sys.exit(0)
 print(s[4:] if s.startswith('git+') else s, end='')" 2>/dev/null)
-  [ -n "$src" ] || { echo "в .ai-ops.yaml не назван parent.source — откуда брать кит, неизвестно" >&2; return 1; }
-  command -v git >/dev/null 2>&1 || { echo "нужен git, чтобы получить кит по адресу $src" >&2; return 1; }
+  [ -n "$src" ] || {
+    echo "в .ai-ops.yaml не назван parent.source — откуда брать кит, неизвестно" >&2
+    return 1
+  }
+  command -v git >/dev/null 2>&1 || {
+    echo "нужен git, чтобы получить кит по адресу $src" >&2
+    return 1
+  }
   tmp=$(mktemp -d) || return 1
   echo "кита рядом нет — беру по адресу из .ai-ops.yaml: $src" >&2
   echo "  временный клон: $tmp (будет удалён после команды)" >&2
   if ! git clone --quiet --filter=blob:none "$src" "$tmp/kit" 2>/dev/null; then
     echo "не удалось склонировать $src — проверьте адрес и доступ к сети" >&2
-    rm -rf "$tmp"; return 1
+    rm -rf "$tmp"
+    return 1
   fi
   chan=$("$py" -c "import yaml
 try: print(yaml.safe_load(open('.ai-ops.yaml'))['parent'].get('update_channel','stable'), end='')
 except Exception: print('stable', end='')" 2>/dev/null)
   # Ревизию под канал выбирает кит; отказ («под этот канал брать нечего») — законный ответ,
   # и он НЕ подменяется веткой по умолчанию.
+  # #1638: ВЫБИРАЕТ КОД ВЫПУСКА, А НЕ HEAD. Клон стоит на ветке по умолчанию — непроверенном коде.
+  # Выбор ревизии исполняется из последнего выпущенного тега (прошёл полный гейт), и только потом
+  # берётся выбранная ревизия. HEAD исполняется лишь для канала edge — его владелец выбрал сам.
+  head=$(git -C "$tmp/kit" rev-parse HEAD)
+  latest=$(git -C "$tmp/kit" tag -l 'v[0-9]*' --sort=-v:refname | head -n 1)
+  if [ -n "$latest" ]; then git -C "$tmp/kit" checkout -q "$latest" 2>/dev/null; fi
   if ref=$("$py" "$tmp/kit/installer/ai_ops.py" resolve-ref --channel "$chan" --repo "$tmp/kit"); then
-    [ -n "$ref" ] && git -C "$tmp/kit" checkout -q "$ref" 2>/dev/null
+    git -C "$tmp/kit" checkout -q "${ref:-$head}" 2>/dev/null
     echo "  канал '$chan' -> ${ref:-ветка по умолчанию}" >&2
   else
     echo "  под канал '$chan' брать нечего — обновление не выполняется" >&2
-    rm -rf "$tmp"; return 1
+    rm -rf "$tmp"
+    return 1
   fi
   # ПУТЬ САМ НЕСЁТ, ЧТО УБИРАТЬ. Здесь стояло `FETCHED_TMP="$tmp"` — и переменная наружу НЕ
   # выходила: функция вызывается в подстановке команды `inst=$(fetch_installer)`, то есть в
   # подоболочке. Временный клон оставался на диске после каждой команды; поймано прогоном, а не
   # чтением. Каталог теперь выводится из самого пути к установщику, и догадываться не о чем.
   echo "$tmp/kit/installer/ai_ops.py"
+}
+
+# #1638: откат — только осознанно; тогда решение принимает ядро установщика, а не эта проверка.
+downgrade_allowed() {
+  for arg in "$@"; do [ "$arg" = --allow-downgrade ] && return 0; done
+  return 1
+}
+
+# #1644: профиль установки из .ai-ops.yaml; нет поля или файла — full.
+profile() {
+  "$py" -c "import sys, yaml
+try: print(str((yaml.safe_load(open(sys.argv[1], encoding='utf-8')) or {}).get('install_profile') or 'full'), end='')
+except Exception: print('full', end='')" "$here/.ai-ops.yaml" 2>/dev/null || printf full
+}
+
+# #1642: ✓/✗ нет в cp1251 — вывод в канал на русской Windows ронял команды UnicodeEncodeError.
+# Кодировку человека не меняем, только обработчик ошибок: непредставимый символ заменяется.
+case "${PYTHONIOENCODING:-}" in
+  *:*) ;;
+  *) export PYTHONIOENCODING="${PYTHONIOENCODING:-}:replace" ;;
+esac
+
+check_update_source() {
+  PYTHONIOENCODING=utf-8 "$py" "$managed/ai_ops_kit/lifecycle/child_doctor.py" --check-update-source "$here" "$1"
 }
 
 cmd=${1:-}
@@ -144,14 +211,16 @@ case "$cmd" in
   # каркасы и рабочие валидаторы, и САМА НАЗЫВАЕТ, чего не видит без кита. Полная — `kit-doctor`,
   # по той же логике, что `status` / `kit-status`.
   kit-doctor)
-    shift; set -- doctor "$@"
+    shift
+    set -- doctor "$@"
     if inst=$(find_installer); then exec "$py" "$inst" "$@"; fi
     echo "Полную проверку делает сам кит, а его исходник рядом не найден." >&2
     echo "Изнутри репозитория: ./ai-ops doctor · полная: AI_OPS_HOME=/путь/к/ai-ops-kit ./ai-ops kit-doctor" >&2
     exit 2
     ;;
   kit-status)
-    shift; set -- status "$@"
+    shift
+    set -- status "$@"
     if inst=$(find_installer); then exec "$py" "$inst" "$@"; fi
     echo "Состояние кита показывает сам кит, а его исходник рядом не найден." >&2
     echo "Укажите: AI_OPS_HOME=/путь/к/ai-ops-kit ./ai-ops kit-status" >&2
@@ -172,8 +241,9 @@ case "$cmd" in
   # установщика звалась `onboard` и в дочку не выводилась вовсе — то же имя носит интент движка
   # «определить стек», и `./ai-ops onboard` вёл именно в движок. После переименования столкновения
   # имён нет, и команду можно честно вести в установщик наравне с прочими kit-командами.
-  init|setup|update|diff|validate|migrate|verify-capabilities|selftest|delivery-proof|usage|audit|drift|subsession|engops|method|ui-status)
+  init | capability | bundle | setup | update | diff | validate | migrate | verify-capabilities | selftest | delivery-proof | usage | audit | drift | subsession | engops | method | ui-status)
     if inst=$(find_installer); then
+      if [ "$cmd" = update ] && ! downgrade_allowed "$@"; then check_update_source "$inst" || exit 2; fi
       exec "$py" "$inst" "$@"
     fi
     # Клон по адресу — только для `update`: остальные команды установщика либо не про эту дочку,
@@ -184,8 +254,11 @@ case "$cmd" in
         # переживший Ctrl-C, — мусор, о котором человек не узнает.
         tmpdir=${inst%/kit/installer/ai_ops.py}
         trap 'rm -rf "$tmpdir"' EXIT INT TERM
-        "$py" "$inst" "$@"; rc=$?
-        rm -rf "$tmpdir"; trap - EXIT INT TERM
+        if ! downgrade_allowed "$@"; then check_update_source "$inst" || exit 2; fi
+        "$py" "$inst" "$@"
+        rc=$?
+        rm -rf "$tmpdir"
+        trap - EXIT INT TERM
         exit $rc
       fi
       # Причину уже назвал `fetch_installer` — дописывать сверху «исходник рядом не найден»
@@ -196,7 +269,13 @@ case "$cmd" in
     echo "Укажите, где он лежит: AI_OPS_HOME=/путь/к/ai-ops-kit ./ai-ops $cmd" >&2
     exit 2
     ;;
-  ""|-h|--help|help)
+  # Автовыпуск — решение участника команды: кит спрашивает после установки и обновления, ответ
+  # записывается здесь. Работает силами дочки, в любом профиле установки.
+  auto-release)
+    shift
+    exec "$py" "$managed/ai_ops_kit/lifecycle/child_doctor.py" --auto-release "$here" "$@"
+    ;;
+  "" | -h | --help | help)
     exec "$py" "$managed/ai_ops_kit/cli/ai_ops_cli.py"
     ;;
   *)
@@ -209,7 +288,18 @@ case "$cmd" in
     # `error: unrecognized arguments: <путь>` и код 2, то есть ИСПОЛНИТЬ задачу через обёртку было
     # нельзя вовсе — работал только сухой прогон. Причина в argparse: позиционные `intent` + `rest`
     # набираются одной непрерывной группой, и хвостовой аргумент после флагов в неё уже не попадает.
-    intent="$1"; shift
+    intent="$1"
+    shift
+    # #1644: МИНИМАЛЬНЫЙ ПРОФИЛЬ — правила и хуки без движка. doctor отвечает силами дочки; интенты
+    # движка честно отказывают и называют, как включить полный профиль, а не падают ImportError.
+    if [ "$(profile)" = minimal ]; then
+      if [ "$intent" = doctor ]; then
+        exec "$py" "$managed/ai_ops_kit/lifecycle/child_doctor.py" "$here" "$@"
+      fi
+      echo "Команда '$intent' — часть движка, а установлен минимальный профиль (правила и хуки)." >&2
+      echo "Полный профиль: install_profile: full в .ai-ops.yaml, затем ./ai-ops update." >&2
+      exit 2
+    fi
     exec "$py" "$managed/ai_ops_kit/cli/ai_ops_cli.py" "$intent" "$here" "$@"
     ;;
 esac

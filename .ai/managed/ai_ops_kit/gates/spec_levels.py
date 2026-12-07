@@ -40,12 +40,12 @@ import json
 import sys
 from pathlib import Path
 
-# Уровень по типу задачи (базовый), далее возможна эскалация.
+
 TASK_TYPE_LEVEL = {"QUICK": 0, "ENGINEERING": 1, "PRODUCT": 2, "CRITICAL": 3,
                    "RESEARCH": 1, "AI_FEATURE": 2}
 LEVEL_NAME = {0: "L0 QUICK", 1: "L1 ENGINEERING", 2: "L2 PRODUCT", 3: "L3 CRITICAL"}
 
-# Разделы по уровням (КУМУЛЯТИВНО: уровень N включает разделы всех уровней <= N).
+
 LEVEL_SECTIONS = {
     0: ["goal", "scope", "expected_behavior", "acceptance_criteria", "constraints", "affected_files"],
     1: ["requirements", "acceptance_scenarios", "contracts", "dependencies", "edge_cases",
@@ -57,20 +57,20 @@ LEVEL_SECTIONS = {
 }
 SECTION_STATUSES = {"complete", "not_applicable", "declined", "needs_human", "missing"}
 
-# ─── Сторож против РАСПОЛЗАНИЯ ЦЕРЕМОНИИ (направление risk-based-ceremony) ───────────────────────
-# Замер продукт-ревью: «сложность растёт с риском, а не с полнотой». Объём процесса (сколько
-# разделов спеки требует уровень) обязан подниматься ТОЛЬКО вместе с риском. Но LEVEL_SECTIONS —
-# обычный dict: любой мог дописать раздел в L0, и форма для мелкой обратимой задачи молча
-# распухла бы без всякого риска, который это оправдывает. Здесь — БЮДЖЕТ числа разделов на уровень:
-# добавить раздел куда-либо можно только вместе с сознательным подъёмом потолка ЗДЕСЬ и записью в
-# `LEVEL_SECTION_BUDGET_RAISES` (что и почему). Так же, как module-size-baseline держит рост модулей:
-# `tests/unit/test_ceremony_budget.py` краснеет, если разделов на уровне стало больше потолка или
-# уровень потерял потолок. Усыхание (раздел убрали) свободно — потолок держит рост, не размер.
+
+
+
+
+
+
+
+
+
 LEVEL_SECTION_BUDGET = {0: 6, 1: 9, 2: 11, 3: 8}
 
-# Лента подъёмов потолка церемонии. Каждый рост LEVEL_SECTION_BUDGET обязан оставить здесь запись:
-# дата, уровень, старый->новый потолок, ПОЧЕМУ риск оправдывает лишний раздел. Пусто = потолки
-# держатся на исходной фиксации (счётчики LEVEL_SECTIONS на момент заведения сторожа).
+
+
+
 LEVEL_SECTION_BUDGET_RAISES = [
     {"date": "2026-09-21", "level": "L0..L3",
      "note": "исходная фиксация текущих счётчиков разделов (L0=6, L1=9, L2=11, L3=8) как потолков; "
@@ -100,7 +100,7 @@ def ceremony_budget_errors(level_sections=None, budget=None, required_fn=None):
     required_fn = required_sections if required_fn is None else required_fn
     errors = []
     levels = sorted(level_sections)
-    # 1) бюджет на уровень
+
     for lv in levels:
         n = len(level_sections[lv])
         cap = budget.get(lv)
@@ -112,14 +112,14 @@ def ceremony_budget_errors(level_sections=None, budget=None, required_fn=None):
             errors.append(f"уровень L{lv}: разделов {n} > потолок {cap} — церемония выросла без "
                           f"обоснования риском; подними потолок в LEVEL_SECTION_BUDGET и запиши в "
                           f"LEVEL_SECTION_BUDGET_RAISES, ПОЧЕМУ риск требует лишнего раздела")
-    # 2) монотонность накопленного набора: N ⊇ N-1 (проверяем РЕАЛЬНО, на required_fn)
+
     for prev, lv in zip(levels, levels[1:]):
         lost = set(required_fn(prev)) - set(required_fn(lv))
         if lost:
             errors.append(f"уровень L{lv}: потерял разделы нижнего уровня {sorted(lost)} — "
                           f"церемония обязана ПРИРАСТАТЬ с риском, а не терять разделы (нарушена "
                           f"монотонность required_sections)")
-    # 3) без дублей: идём снизу вверх, накапливая разделы
+
     seen = set()
     for lv in levels:
         secs = set(level_sections[lv])
@@ -148,16 +148,18 @@ def classify(signals):
         or signals.get("secret_boundary") is True
         or tt in ("hotfix", "incident-fix", "security-fix", "critical-change"))
     if escalate_to_critical and level < 3:
+
+        crosses_boundary = signals.get("secret_boundary", False) is True
         reasons.append(f"эскалация до L3 CRITICAL: risk={risk or '-'}, "
                        f"irreversible={signals.get('irreversible', False)}, "
-                       f"secret_boundary={signals.get('secret_boundary', False)}")
+                       f"secret_boundary={crosses_boundary}")
         level = 3
-    # неопределённость/продуктовость поднимает как минимум до PRODUCT
+
     elif signals.get("measurable_behavior") and signals.get("user_facing_change") and level < 2:
         reasons.append("эскалация до L2 PRODUCT: измеримое пользовательское изменение")
         level = 2
 
-    # запрошенный уровень нельзя понизить молча
+
     requested = signals.get("requested_level")
     escalated_from = None
     if isinstance(requested, int) and requested < level:
@@ -180,9 +182,9 @@ def required_sections(level):
     return out
 
 
-# Тяжесть задачи, при которой прогон ДЕТЕРМИНИРОВАННО эскалирует незаявленный тип в ENGINEERING
-# (зеркало ai_route.route: size medium+/risk medium+). Порог держим здесь же, где считаем уровень,
-# чтобы раскрытие формы на `specify` опиралось ровно на тот же критерий, что эскалация на `run`.
+
+
+
 _HEAVY_SIZES = ("medium", "large", "xl")
 _HEAVY_RISKS = ("medium", "high", "critical")
 
@@ -240,10 +242,10 @@ def assess(signals, provided=None):
             status = entry.get("status", "missing")
             note = entry.get("note")
             if status not in SECTION_STATUSES:
-                # F-013 (находка живой квалификации на niti): раздел БЫЛ заполнен, но со статусом
-                # вне словаря (например `filled`) — и уезжал в missing, а блокер печатал
-                # «не заполнено». Диагноз уводил в сторону: содержимое есть, дело в слове.
-                # Называем допустимые значения и помечаем случай отдельно от пустого раздела.
+
+
+
+
                 form_errors.append(
                     f"{sid}: неизвестный статус '{status}' — допустимо: "
                     f"{'/'.join(sorted(SECTION_STATUSES - {'missing'}))}")
@@ -271,9 +273,9 @@ def assess(signals, provided=None):
     }
 
 
-# v2.110 Real Spec-First: разделы, которые ЗАСЧИТЫВАЮТСЯ реальными артефактами прогона (а не только
-# текстом spec.yaml). Ключ — id раздела; значение — (относительный путь артефакта, статус-если-есть).
-# requirements.yaml/plan.yaml пишет authoring в .ai/runplan/<wid>/; openspec-change — в openspec/changes/<wid>.
+
+
+
 _SECTION_ARTIFACT_CREDIT = {
     "requirements": (".ai/runplan/{wid}/requirements.yaml", "complete"),
     "implementation_plan": (".ai/runplan/{wid}/plan.yaml", "complete"),
@@ -284,17 +286,18 @@ _SECTION_ARTIFACT_CREDIT = {
 
 
 def _spec_path(child_root, wid):
-    return Path(child_root) / "features" / str(wid) / "spec.yaml"
+    from ai_ops_kit.shared.work_areas import artifact_path
+    return artifact_path(Path(child_root) / "features", wid, "spec.yaml")
 
 
-# Полевой замер (cockpit, 06.09.2026, фича free-tile-counter): сигналы задачи (--signals) НЕ
-# переносились между шагами specify -> plan -> run. specify корректно поднимал spec до L1
-# ENGINEERING, а plan без повторного --signals выдавал base_workflow=QUICK — уровень spec и workflow
-# прогона считались независимо и расходились, из-за чего ENGINEERING-задача молча ехала как QUICK
-# (судья code_review не запускался). Лечим у источника: specify СОХРАНЯЕТ сырые сигналы в spec.yaml
-# (блок `signals:`), а plan/run их подхватывают, когда --signals на вызове не передан.
-# `feature` — это сам wid (путь), `task_text` — текст конкретного вызова; к классификации уровня оба
-# отношения не имеют и только зашумили бы перенос, поэтому в сохранённое не попадают.
+
+
+
+
+
+
+
+
 _NONCARRY_SIGNAL_KEYS = ("feature", "task_text")
 
 
@@ -322,9 +325,9 @@ def carried_signals(child_root, wid):
     return dict(stored) if isinstance(stored, dict) else {}
 
 
-# Разделы spec.yaml, из которых складывается ЗАДАЧА писателю, когда `run`/`do` вызваны без текста
-# задачи (только `--feature <wid>`). Порядок — как читает человек: сначала зачем и что, потом как
-# проверим и чем ограничены. Метка на русском предваряет содержимое раздела в собранном тексте.
+
+
+
 _TASK_SECTION_ORDER = (
     ("goal", "Цель"),
     ("scope", "Объём работ"),
@@ -389,7 +392,7 @@ def provided_from_artifacts(child_root, wid, work_root=None):
     roots_for_credit.append(child_root)
     provided = {}
 
-    # 1) явный spec.yaml — источник истины по разделам (что человек/автор реально описал)
+
     sp = _spec_path(child_root, wid)
     if sp.is_file():
         try:
@@ -400,17 +403,17 @@ def provided_from_artifacts(child_root, wid, work_root=None):
                     provided[sid] = {"status": entry.get("status", "missing"), "note": entry.get("note")}
                 elif isinstance(entry, str):
                     provided[sid] = {"status": "complete", "note": None}
-        # Причина подавления (срез ратчета, 2026-08-12): битый spec.yaml не засчитывает разделы,
-        # то есть оценка идёт путём «не описано» -> missing -> БЛОКИРУЕТ. Fail-closed, и он верен.
-        #
-        # Тип оставлен широким СОЗНАТЕЛЬНО, хотя первым порывом было сузить до
-        # `(OSError, yaml.YAMLError)`: `import yaml` стоит ВНУТРИ этого же `try` (строка выше), и при
-        # отсутствии pyyaml except-клауза упала бы на неразрешённом имени `yaml` — NameError вместо
-        # аккуратного отказа. Сужение здесь ухудшило бы поведение, а не улучшило.
+
+
+
+
+
+
+
         except Exception:  # noqa: BLE001,S110 — битый spec -> missing -> блокирует; см. про import выше
             pass
 
-    # 2) засчитать разделы по реальным артефактам прогона (если раздел ещё не описан явно)
+
     for sid, (rel_tmpl, status) in _SECTION_ARTIFACT_CREDIT.items():
         if provided.get(sid, {}).get("status") in ("complete", "not_applicable"):
             continue
@@ -487,8 +490,8 @@ def create_spec(child_root, wid, signals, overwrite=False):
     doc = {"schema_version": 1, "kind": "spec", "workitem_id": str(wid),
            "level": level, "level_name": cls["level_name"],
            "level_reason": cls["reason"],
-           # Сырые сигналы задачи -> plan/run подхватят их без повторного --signals (см. коммент
-           # у _NONCARRY_SIGNAL_KEYS: цена молчаливого отката ENGINEERING в QUICK).
+
+
            "signals": _carryable_signals(signals),
            # F-013: словарь статусов — прямо в файле. Спеку заполняет человек или агент без
            # контекста исходников кита; раньше допустимые значения находились только чтением
@@ -539,7 +542,7 @@ def _add_missing_sections(sp, cls, signals=None):
         doc["signals"] = merged
     for sid in added:
         sections[sid] = {"status": "missing", "content": "", "note": None}
-    # Уровень поднимаем до расчётного и говорим ПОЧЕМУ; вниз не переписываем (нельзя понизить молча).
+
     if int(doc.get("level") or 0) < level:
         doc["level"] = level
         doc["level_name"] = cls["level_name"]
@@ -599,7 +602,7 @@ def main(argv):
     c = sub.add_parser("classify")
     c.add_argument("--signals", default="{}")
     c.add_argument("--json", action="store_true")
-    # v2.110 Real Spec-First: create/validate реального spec-артефакта
+
     cr = sub.add_parser("create", help="создать features/<wid>/spec.yaml нужной глубины")
     cr.add_argument("child_root"); cr.add_argument("wid")
     cr.add_argument("--signals", default="{}"); cr.add_argument("--overwrite", action="store_true")

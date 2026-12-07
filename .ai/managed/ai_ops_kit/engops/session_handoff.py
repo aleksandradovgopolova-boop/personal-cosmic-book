@@ -49,14 +49,14 @@ from pathlib import Path
 
 from ai_ops_kit.shared import _bootstrap  # noqa: E402,F401
 
-# Разделы разбора владельца (Goal / Done / Decisions / Changed / Tests / Open / Next / Risks) в
-# ИМЕНАХ КИТА. Слева — то, что просил владелец, справа — поле `RunHandoff`, которое уже это значит.
+
+
 SECTIONS = ("goal", "completed", "decisions", "changed_files", "verification",
             "open_questions", "next_action", "known_risks")
 
-# Раздел, без которого handoff не является handoff'ом: он ПЕРЕДАЁТ работу, а передать нечего, если
-# не назван следующий шаг. Остальные разделы имеют право быть пустыми (в сессии могло не быть
-# решений), и пустота отличается от отсутствия — см. `check`.
+
+
+
 REQUIRED_NONEMPTY = ("next_action",)
 
 STATE_DIR = Path(".ai") / "runtime" / "sessions"
@@ -123,15 +123,15 @@ def build(child_root, snapshot=None, rec=None, goal=None, decisions=None, open_q
     snap = snapshot or {}
     files, files_status = _changed_files(child_root)
 
-    # `next_action` — то, ради чего handoff и пишется. Если вызывающий не назвал шаг, берём его из
-    # рекомендации по смене сессии: там он уже посчитан и там же лежит точная команда.
+
+
     nxt = next_action or (rec or {}).get("command") or (
         "перечитать этот handoff и назвать следующий шаг" if not rec else
         f"исход рекомендации — {(rec or {}).get('outcome')}: {(rec or {}).get('reason') or ''}".strip())
 
     done = list(completed or [])
     if not done:
-        # Пусто не значит «ничего не было»: чаще значит «вызывающий не передал». Говорим ровно это.
+
         done = [f"изменённых файлов в дереве: {len(files)}"] if files_status == "measured" else [
             "состав работы сессии не передан, а git не ответил — перечислить нечем"]
 
@@ -143,7 +143,7 @@ def build(child_root, snapshot=None, rec=None, goal=None, decisions=None, open_q
         "revision": _head(child_root),
         "created_at": _now(),
         "started_at": snap.get("started_at"),
-        # Разделы разбора владельца.
+
         "goal": goal or GOAL_NOT_NAMED,
         "completed": done,
         "decisions": list(decisions or []),
@@ -153,8 +153,8 @@ def build(child_root, snapshot=None, rec=None, goal=None, decisions=None, open_q
         "open_questions": list(open_questions or []),
         "next_action": nxt,
         "known_risks": list(known_risks or []),
-        # Почему сессию пора закрывать — ЧИСЛАМИ, с их статусами. Пересказ без чисел не позволил бы
-        # следующей сессии понять, был ли переход обоснован.
+
+
         "why_handed_off": {
             "context_current": snap.get("context_current"),
             "context_status": snap.get("context_status") or "unavailable",
@@ -180,8 +180,8 @@ def check(h):
         if not h.get(s):
             e.append(f"раздел {s} пуст — handoff, который не называет следующий шаг, ничего не передаёт")
     w = h.get("why_handed_off") or {}
-    # Тот же инвариант, что в `session_telemetry.check`: unknown НЕ показывается как 0. Handoff
-    # переживает сессию, и «расход 0» в нём читался бы следующей сессией как «сессия была дешёвой».
+
+
     if w.get("session_tokens_status") == "unavailable" and w.get("session_total_tokens") is not None:
         e.append("расход сессии не измерен, но в handoff записано число (unknown как значение)")
     if w.get("context_status") == "unavailable" and w.get("context_current") is not None:
@@ -212,7 +212,7 @@ def write(child_root, handoff):
     return p
 
 
-def latest(child_root, session_id=None):
+def latest(child_root: str | Path | None, session_id: object = None) -> Path | None:
     """Есть ли записанный handoff. -> путь или None.
 
     ЭТО ЕДИНСТВЕННЫЙ ИСТОЧНИК ответа на вопрос «handoff сохранён?». Раньше ответом было значение

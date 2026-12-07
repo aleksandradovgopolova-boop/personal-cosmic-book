@@ -40,7 +40,7 @@ improvement`, но обратной петли от Outcome в Planning не б�
 """
 from __future__ import annotations
 
-# Вердикты реального замера, на которых петля работает (unknown сюда НЕ входит — см. правило 1).
+
 REAL_VERDICTS = ("met", "failed")
 
 
@@ -74,6 +74,8 @@ def _needed_to_measure(evaluation: dict) -> str:
     самого замера, а не общими словами: нет числового baseline/цели -> задать их; нет замера с датой ->
     снять его после выпуска. Так «результат ещё не накоплен» несёт названное условие, а не отписку."""
     ev = evaluation or {}
+    if ev.get("guardrail_gaps"):
+        return "снять и подтвердить защитные метрики: " + ", ".join(ev["guardrail_gaps"])
     if ev.get("baseline") is None or ev.get("target") is None:
         return "задать в контракте результата числовые baseline и цель — сравнивать замер пока не с чем"
     return "снять замер целевой метрики с датой после реального выпуска и повторить свод"
@@ -151,7 +153,7 @@ def _epistemics(contract: dict, readout: dict, evaluation: dict) -> dict:
     measured, measured_at = evaluation.get("measured"), evaluation.get("measured_at")
     breaches = list(evaluation.get("guardrail_breaches") or [])
 
-    # observed — только то, что прямо снято замером.
+
     observed = [f"метрика «{metric}» на замере {measured} (baseline {baseline}, цель {target})"
                 + (f", измерено {measured_at}" if measured_at else "")]
     reported = _reported_guardrails(readout)
@@ -159,7 +161,7 @@ def _epistemics(contract: dict, readout: dict, evaluation: dict) -> dict:
         state = "просела" if name in breaches else "в пределах"
         observed.append(f"защитная метрика «{name}»: {state}")
 
-    # inferred — толкование факта (не измерено напрямую).
+
     inferred = []
     if evaluation.get("verdict") == "met":
         inferred.append("основная метрика взяла цель, защитные метрики удержаны — правило решения «continue»")
@@ -176,7 +178,7 @@ def _epistemics(contract: dict, readout: dict, evaluation: dict) -> dict:
     if b2d:
         inferred.append(f"знание в discovery: {b2d}")
 
-    # unknown — критически неизвестное: объявленное, но не отчитанное + сюрпризы + неразрешённая гипотеза.
+
     unknown = []
     not_reported = sorted(set(_declared_guardrails(contract)) - reported)
     for name in not_reported:
@@ -299,7 +301,7 @@ def _metric_name(insight: dict, contract: dict | None) -> str:
         name = _text((contract.get("primary_metric") or {}).get("name"))
         if name:
             return name
-    # headline имеет вид «metric»: …; достаём metric без служебных кавычек.
+
     return _text((insight.get("headline") or "").strip("«").split("»")[0]) or _text(insight.get("outcome_id"))
 
 
@@ -316,7 +318,7 @@ def _because(insight: dict, evaluation: dict, readout: dict | None, contract: di
     if verdict == "met":
         parts.append(f"метрика «{metric}» дошла до {m} при цели {t} (старт {b})")
     elif breaches:
-        # цель провалена соседней метрикой — это и есть «что произошло с продуктом».
+
         parts.append(f"защитная метрика просела ({', '.join(breaches)}), "
                      f"а «{metric}» была на {m} при цели {t}")
     elif m is not None and m == b:

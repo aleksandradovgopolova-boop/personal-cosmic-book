@@ -20,9 +20,9 @@
 # (как в ai-ops-validate): один источник версии, который и так едет через PR обновления.
 name: ai-ops-feature-coverage
 on:
+  # Только PR: на main приходят уже проверенные PR, повтор тех же проверок после
+  # слияния стоил дочке минут раннера без нового сигнала (#1626, п.5).
   pull_request: {}
-  push:
-    branches: [main]
   workflow_dispatch: {}
 permissions:
   contents: read   # baseline меняется только через проверенный PR
@@ -40,12 +40,12 @@ jobs:
     # `vars.CI_RUNNER_LINUX` — и кит поедет на вашей машине (обкатано на self-hosted стенде).
     runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: {fetch-depth: 0}
       # Python ставим ТОЛЬКО на раннерах GitHub. На своей машине `setup-python` уходит в tool cache
       # по пути раннеров GitHub, которого там нет, а `pip install` в системный python Ubuntu 24.04
       # запрещён (PEP 668). На своём раннере предустановку не молчим, а ПРОВЕРЯЕМ (см. ai-ops-validate).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: ${{ !vars.CI_RUNNER_LINUX }}
         with: {python-version: "3.12"}
       - run: pip install pyyaml
@@ -60,7 +60,25 @@ jobs:
           SRC=$(python3 -c "import yaml;s=yaml.safe_load(open('.ai-ops.yaml'))['parent']['source'];print(s[4:] if s.startswith('git+') else s)")
           VER=$(python3 -c "import yaml;print(yaml.safe_load(open('.ai-ops.yaml'))['parent']['installed_version'])")
           echo "kit pin = v$VER (из .ai-ops.yaml, не protected)"
-          git clone --depth 1 --branch "v$VER" "$SRC" "$RUNNER_TEMP/ai-ops-kit" \
+          DEST="$RUNNER_TEMP/ai-ops-kit"
+          # Свой раннер живёт между прогонами: кит закреплённой версии храним в кэше
+          # раннера и копируем локально, а не качаем в каждом workflow. Замер ии-среды
+          # 02.12.2026: медленная сеть раннера — 11 МБ кита за 1–2 мин, × 5–6 проверок
+          # на каждый PR. Облачный раннер одноразовый — там клон как прежде.
+          # Кэш публикуется атомарно (rename): параллельные раннеры одной машины
+          # не видят полузаписанный каталог; проигравший гонку просто удаляет свой.
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            CACHE="${AI_OPS_KIT_CACHE:-$HOME/.cache/ai-ops-kit}/v$VER"
+            if [ ! -f "$CACHE/VERSION" ]; then
+              mkdir -p "$(dirname "$CACHE")"; TMP="$CACHE.tmp.$$"; rm -rf "$TMP"
+              git clone -q --depth 1 --branch "v$VER" "$SRC" "$TMP" \
+                && { python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "$TMP" "$CACHE" 2>/dev/null || rm -rf "$TMP"; }
+            fi
+            if [ "$(git -C "$CACHE" describe --tags --exact-match 2>/dev/null)" = "v$VER" ]; then
+              cp -R "$CACHE" "$DEST" && echo "kit v$VER — из кэша раннера ($CACHE)"
+            fi
+          fi
+          [ -d "$DEST" ] || git clone --depth 1 --branch "v$VER" "$SRC" "$DEST" \
             || { echo "не удалось клонировать kit v$VER из $SRC — нет тега v$VER, нет доступа к репозиторию или каталог занят (причина в выводе git выше)"; exit 1; }
       - name: Проверить принятый baseline (PR не повышает и не сбрасывает потолок)
         env:
@@ -102,7 +120,7 @@ jobs:
               --seed
       - name: Сохранить предложенный baseline для принятия через PR
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: feature-coverage-baseline-${{ github.run_id }}
           path: .ai/feature-coverage-baseline.yaml

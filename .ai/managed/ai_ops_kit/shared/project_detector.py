@@ -32,7 +32,7 @@ from typing import Callable
 
 import yaml
 
-# Профиль в child-репозитории (его пишет `ai-ops onboard` и обновляет load_or_detect).
+
 PROFILE_REL = Path(".ai") / "repository-profile.yaml"
 
 # Манифесты, от которых зависит РЕЗУЛЬТАТ детекции: изменился состав или содержимое любого —
@@ -49,8 +49,8 @@ _WATCHED_FILES: tuple[str, ...] = (
 )
 _WATCHED_GLOBS = ("*/package.json", "apps/*/package.json", "packages/*/package.json",
                   ".github/workflows/*.yml", ".github/workflows/*.yaml")
-# Конфиги стиля Node (#1183): линтер и форматтер объявляются файлом, а не только скриптом. Без
-# них в наблюдаемых кеш профиля не протухал бы, когда в репозитории появляется `eslint.config.js`.
+
+
 _ESLINT_CONFIGS = tuple(f"eslint.config.{e}" for e in ("js", "mjs", "cjs", "ts", "mts", "cts")) + tuple(
     ".eslintrc" + e for e in ("", ".js", ".cjs", ".json", ".yaml", ".yml"))
 _BIOME_CONFIGS = ("biome.json", "biome.jsonc")
@@ -58,15 +58,15 @@ _PRETTIER_CONFIGS = tuple(".prettierrc" + e for e in (
     "", ".json", ".json5", ".yaml", ".yml", ".toml", ".js", ".cjs", ".mjs")) + tuple(
     f"prettier.config.{e}" for e in ("js", "cjs", "mjs"))
 _WATCHED_FILES += _ESLINT_CONFIGS + _BIOME_CONFIGS + _PRETTIER_CONFIGS + (".ai-ops.yaml",)
-# Имена скрипта проверки типов у Node. `check-types` — соглашение turbo-монорепо (шаблон
-# create-turbo): без него «Нити» получали `typecheck: None`, хотя проверка объявлена (#1202).
+
+
 _NODE_TYPECHECK = ("typecheck", "type-check", "check-types", "check:types", "types:check", "tsc")
 _DECLARED_SRC = ".ai-ops.yaml"
-# Слоты команд профиля. `format` — только проверка оформления (`--check`), не переписывание: команда
-# гейта не вправе менять дерево, которое она судит. Evidence collector гоняет лишь четыре первых.
+
+
 SLOTS = ("build", "lint", "typecheck", "test", "format")
-# Стеки, у которых детектор УМЕЕТ искать линтер (конфиг/скрипт/хук/Makefile/CI). Только для них
-# `lint: None` значит «не нашёл»; у java линтер не ищется вовсе, и там None значит «не знаю».
+
+
 LINT_DETECTABLE = ("node", "python", "go", "rust")
 
 
@@ -301,7 +301,7 @@ def _finalize(stack: dict, root: Path, ci_for_lang: dict | None, make_targets: s
                     break
         if not cmds.get(slot) and (ci_for_lang or {}).get(slot):
             cmds[slot], ev[slot] = (ci_for_lang or {})[slot]
-        # инвариант честности: нет файла-источника -> команда выдумана, снимаем
+
         if cmds.get(slot) and not ev.get(slot):
             cmds[slot] = None
         cmds.setdefault(slot, None)
@@ -365,7 +365,7 @@ def _node_stack(d: Path, root: Path) -> dict:
     slots = _Slots()
 
     def cmd(slot: str, *names: str) -> str | None:
-        # источник — package.json: команда взята из реально объявленного scripts-таргета
+
         for n in names:
             if n in scripts:
                 slots.put(slot, f"{run} {n}", "package.json")
@@ -407,7 +407,7 @@ def _python_commands(d: Path, dep_src: Callable) -> "_Slots":
     hooks = _precommit_hooks(d)
     PRECOMMIT = ".pre-commit-config.yaml"
 
-    # test
+
     if _has_section(pyproject, "tool.pytest.ini_options"):
         s.put("test", "pytest", "pyproject.toml")
     if (d / "pytest.ini").is_file():
@@ -421,10 +421,10 @@ def _python_commands(d: Path, dep_src: Callable) -> "_Slots":
     if dep_src("pytest"):
         s.put("test", "pytest", dep_src("pytest"))
     if _has_py_tests(d):
-        # есть настоящие файлы test_*.py — pytest подхватывает и unittest-стиль
+
         s.put("test", "pytest", "tests/" if (d / "tests").is_dir() else "test_*.py")
 
-    # lint
+
     if _has_section(pyproject, "tool.ruff") or _has_section(pyproject, "tool.ruff.lint"):
         s.put("lint", "ruff check .", "pyproject.toml")
     for name in (".ruff.toml", "ruff.toml"):
@@ -447,7 +447,7 @@ def _python_commands(d: Path, dep_src: Callable) -> "_Slots":
     if dep_src("flake8"):
         s.put("lint", "flake8", dep_src("flake8"))
 
-    # typecheck
+
     if _has_section(pyproject, "tool.mypy"):
         s.put("typecheck", "mypy .", "pyproject.toml")
     for name in ("mypy.ini", ".mypy.ini"):
@@ -502,8 +502,8 @@ def _python_stack(d: Path) -> dict:
         if name in low:
             fw.append(name)
     pm = "poetry" if "[tool.poetry]" in deps_text else ("uv" if (d / "uv.lock").exists() else "pip")
-    # install-команда стека (для изолированного worktree). pip: requirements.txt приоритетнее,
-    # иначе editable-install пакета, если есть pyproject; иначе None (нечего ставить).
+
+
     if pm == "poetry":
         install = "poetry install"
     elif pm == "uv":
@@ -514,7 +514,7 @@ def _python_stack(d: Path) -> dict:
         install = "pip install -e ."
     else:
         install = None
-    # команды — только по фактам репозитория (детектор не выдумывает несуществующие таргеты)
+
     slots = _python_commands(d, dep_src)
     return {
         "language": "python",
@@ -548,7 +548,7 @@ def _detect_monorepo(root: Path) -> tuple:
             return True, marker
     sub = (list(root.glob("*/package.json")) + list(root.glob("packages/*/package.json"))
            + list(root.glob("apps/*/package.json")))
-    # уникальные каталоги (glob '*/...' и 'packages/...' могут пересечься)
+
     dirs = {p.parent.resolve() for p in sub}
     if len(dirs) > 1:
         return True, f"{len(dirs)} package.json в подкаталогах (apps/packages/*)"
@@ -558,10 +558,10 @@ def _detect_monorepo(root: Path) -> tuple:
 def detect(root: Path) -> dict:
     root = Path(root)
     stacks, undetermined = [], []
-    # node
+
     if (root / "package.json").exists():
         stacks.append(_node_stack(root, root))
-    # python
+
     if (root / "pyproject.toml").exists() or (root / "requirements.txt").exists():
         stacks.append(_python_stack(root))
     # go: lint — только при объявленном конфиге golangci-lint (иначе линтера в репо просто нет).
@@ -591,14 +591,14 @@ def detect(root: Path) -> dict:
         stacks.append(_simple_stack("java", src, root,
                                     {"build": f"{gradle} build", "lint": None,
                                      "typecheck": None, "test": f"{gradle} test"}))
-    # rust
+
     if (root / "Cargo.toml").exists():
         stacks.append(_simple_stack("rust", ["Cargo.toml"], root,
                                     {"build": "cargo build", "lint": "cargo clippy",
                                      "typecheck": "cargo check", "test": "cargo test"}))
 
-    # добить пустые слоты общерепозиторными фактами (Makefile, GitHub Actions) и запечатать
-    # инвариант честности: каждая оставшаяся команда имеет файл-источник
+
+
     ci_cmds = _ci_commands(root)
     make_targets, make_file = _make_targets(root)
     declared = _declared_commands(root, stacks)
@@ -606,7 +606,7 @@ def detect(root: Path) -> dict:
         _finalize(s, root, ci_cmds.get(s["language"]), make_targets, make_file,
                   declared.get(s["language"]))
 
-    # monorepo (v2.84): workspaces / pnpm-workspace / lerna / turbo / nx / много package.json
+
     monorepo, monorepo_reason = _detect_monorepo(root)
 
     ci = []
@@ -618,13 +618,13 @@ def detect(root: Path) -> dict:
     if not stacks:
         undetermined.append("стек не определён — нет известных манифестов (package.json/pyproject/go.mod/…)")
     for s in stacks:
-        # format в этот список не входит: его отсутствие гейт не освобождает (он его не гоняет),
-        # и «не выведены команды …, format» у каждого проекта без форматтера было бы шумом
+
+
         miss = [k for k, v in s["commands"].items() if v is None and k != "format"]
         if miss:
-            # честная причина: не «не умеем», а «в репозитории нет доказательства команды»
-            # `', '.join(...)`, а не repr списка: строка человекочитаемая, и `['build', 'lint']`
-            # посреди русской фразы читается как выпавший наружу отладочный вывод (так и было).
+
+
+
             undetermined.append(
                 f"{s['language']}: не выведены команды {', '.join(miss)} — нет доказательства в репозитории "
                 "(конфиг инструмента / скрипт / Makefile-цель / шаг CI); задать вручную/подтвердить")
@@ -639,7 +639,7 @@ def detect(root: Path) -> dict:
         "schema_version": 1, "kind": "repository-profile", "status": "draft",
         "monorepo": monorepo, "monorepo_reason": monorepo_reason,
         "stacks": stacks, "ci": ci, "undetermined": undetermined,
-        # хеш манифестов, по которым построен профиль — по нему load_or_detect видит протухание
+
         "manifest_hash": manifest_fingerprint(root),
     }
 

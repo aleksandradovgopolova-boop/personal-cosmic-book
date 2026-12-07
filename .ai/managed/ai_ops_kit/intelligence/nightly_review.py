@@ -28,8 +28,8 @@ import yaml
 from datetime import datetime
 from pathlib import Path
 
-# Read-only сбор сигналов дельты вынесен в сателлит nightly_collectors; ре-экспорт сохраняет
-# доступ `nightly_review.<имя>` для оркестрации (collect_delta/confirm_review) и тестов.
+
+
 from ai_ops_kit.intelligence.nightly_collectors import (  # noqa: F401
     _check_ci_status,
     _check_open_prs,
@@ -39,8 +39,8 @@ from ai_ops_kit.intelligence.nightly_collectors import (  # noqa: F401
     _git,
     run_checks,
 )
-# Расписание и доставка брифа вынесены в сателлит nightly_schedule; run_nightly (оркестрация)
-# остаётся здесь и зовёт deliver_brief отсюда.
+
+
 from ai_ops_kit.intelligence.nightly_schedule import (  # noqa: F401
     SCHEDULE_WORKFLOW_REL,
     BRIEFS_DIR_REL,
@@ -49,9 +49,9 @@ from ai_ops_kit.intelligence.nightly_schedule import (  # noqa: F401
     install_schedule,
     schedule_status,
 )
-# Недельный тренд находок (ось времени) вынесен в сателлит nightly_trends; ре-экспорт сохраняет
-# доступ `nightly_review.<имя>` для оркестрации и тестов. Обзор больше не только снимок: история
-# находок копится в собственном файле обзора, а бриф называет направление за неделю.
+
+
+
 from ai_ops_kit.intelligence.nightly_trends import (  # noqa: F401
     HISTORY_REL,
     TREND_WINDOW_DAYS,
@@ -62,20 +62,20 @@ from ai_ops_kit.intelligence.nightly_trends import (  # noqa: F401
     read_history,
     record_history,
 )
-# Оси обзора и ротация фокуса (сателлит): находки по названным осям, фокус round-robin, тренд выше.
+
 from ai_ops_kit.intelligence import nightly_dimensions as nd
 from ai_ops_kit.intelligence.nightly_hotspots import format_hotspots_section  # noqa: F401
 
 
-# ТОЧКА ОТСЧЁТА — ПОСЛЕДНИЙ ПОДТВЕРЖДЁННЫЙ ОБЗОР, А НЕ «24 ЧАСА» (v0, 20.08.2026).
-#
-# Работа обещает «delta по изменениям с последнего ПОДТВЕРЖДЁННОГО обзора». Сутки вместо
-# подтверждения — не то же самое: пропущенная ночь молча теряет изменения, а разобранная дважды
-# показывает одни и те же находки. Ни то ни другое не заметно человеку — он видит правдоподобный
-# бриф в обоих случаях.
-#
-# Подтверждение — ДЕЙСТВИЕ ЧЕЛОВЕКА (`--confirm`), а не факт отправки брифа: отправленный и
-# прочитанный — разные вещи, и точку отсчёта двигает второе.
+
+
+
+
+
+
+
+
+
 CONFIRMED_REL = ".ai/project/nightly-review/last-confirmed.json"
 
 
@@ -115,21 +115,21 @@ def confirm_review(root: Path, sha: str | None = None, dismissed=None) -> dict:
     return rec
 
 
-# ─── ЧАСТОТА ЛОЖНЫХ СРАБАТЫВАНИЙ: обзор НАЗЫВАЕТ свою точность (или честно молчит) ──────────────
-#
-# Обзор ФЛАГАЕТ расхождения. Но флаг, чья точность не измерена, — тот же ложный green: владелец не
-# знает, чинить по нему или отмахнуться, а сам обзор становится кандидатом в «судит, но свою
-# точность не меряет» (F-002/F-005). Поэтому обзор называет, КАК ЧАСТО его флаги оказываются
-# ложными, — из ОБРАТНОЙ СВЯЗИ, а не из воздуха. Обратная связь берётся при подтверждении: владелец
-# помечает флаги, которые были ложными (`--confirm --dismiss <флаг>`).
-#
-# БЕЗ ФАБРИКАЦИИ. Пока подтверждённых обзоров с флагами меньше порога, частота НЕ ИЗМЕРЕНА — так и
-# говорим, называя порог, а не выдумываем число. Выдуманная точность — ровно тот дефект, что кит
-# ловит везде, и здесь он был бы вдвойне циничен: обзор соврал бы именно о своей правдивости.
-#
-# ХРАНЕНИЕ — ШАРДАМИ (учёт #148). Одна запись на подтверждённый обзор, отдельным файлом: слияние
-# веток объединяет каталог (union), общего конфликтного файла нет. Append-only: записи не
-# переписываются, только добавляются.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 FEEDBACK_DIR_REL = ".ai/project/nightly-review/feedback"
 # Порог: сколько подтверждённых обзоров С ФЛАГАМИ нужно, чтобы назвать частоту числом. Меньше —
@@ -268,8 +268,8 @@ def collect_delta(root: Path, since: str | None = None, *, focus: str | None = N
         "dimensions": nd.group_findings_by_axis(findings),
         "axis_counts": axis_counts,
         "false_positive_rate": false_positive_rate(root),
-        # Тренд считаем ДО записи текущего прогона: сравниваем сегодняшние находки с историей,
-        # которая ещё не включает этот обзор (иначе сравнивали бы прогон сам с собой).
+
+
         "trends": compute_trends(read_history(root), findings),
         "axis_trends": compute_axis_trends(read_history(root), axis_counts),
         "timestamp": datetime.now().isoformat(),
@@ -298,7 +298,7 @@ def format_brief(delta: dict, root: Path) -> str:
 
     L = ["# Утренний обзор продукта", ""]
 
-    # 1. Что изменилось — и ОТ ЧЕГО считали.
+
     L += ["## Что изменилось", "", f"Точка отсчёта: {b.get('reason', 'не названа')}."]
     if b.get("kind") in ("fallback", "unreadable"):
         L.append("**Это не подтверждённая точка отсчёта** — часть изменений могла остаться за кадром "
@@ -308,7 +308,7 @@ def format_brief(delta: dict, root: Path) -> str:
     else:
         L.append("С тех пор изменений не зафиксировано.")
 
-    # 2. Что система сделала — НАХОДКИ ПО ОСЯМ (ротация фокуса; ось без сигнала — «не наблюдается»).
+
     groups = delta.get("dimensions") or nd.group_findings_by_axis(findings)
     L += ["", "## Что я проверил — по осям", "", *nd.format_dimensions(groups, focus=delta.get("focus"))]
     if isinstance(plan.get("by_status"), dict):
@@ -316,22 +316,22 @@ def format_brief(delta: dict, root: Path) -> str:
     elif plan.get("error"):
         L.append(f"- план: {plan['error']}")
 
-    # 2.7 ТРЕНД ЗА НЕДЕЛЮ — направление, а не только снимок (по проверкам И по осям). Нет истории —
-    # так и говорим, тренд НЕ выдумываем: «нет истории» ≠ «без изменений».
+
+
     trend = delta.get("trends") or compute_trends(read_history(root), findings)
     L += ["", "## Тренд за неделю", ""]
     L += [*format_trends(trend), "", *nd.format_axis_trends(delta.get("axis_trends") or {})]
 
-    # 2.8 ГОРЯЧИЕ ТОЧКИ — агрегат ПО ИСТОРИИ: что краснеет ЧАЩЕ всего; мало истории — так и говорим.
+
     L += format_hotspots_section(root)
 
-    # 2.5 НАСКОЛЬКО ДОВЕРЯТЬ ФЛАГАМ — частота ложных срабатываний ПЕРВОКЛАССНО. Флаг без измеренной
-    # точности неотличим от гадания; число из обратной связи (`--confirm --dismiss`), нет данных —
-    # «не измерено», не выдуманный процент.
+
+
+
     fpr = delta.get("false_positive_rate") or false_positive_rate(root)
     L += ["", "## Насколько можно доверять моим флагам", "", format_false_positive_rate(fpr)]
 
-    # 3. Чего НЕ стал делать и почему.
+
     L += ["", "## Чего я не стал делать и почему", ""]
     L.append("- **Ничего не правил**: v0 работает только на чтение. Это граница выпуска, а не "
              "недоделка: автофикс без измеренного false-positive rate — тот же ложный green, "
@@ -344,7 +344,7 @@ def format_brief(delta: dict, root: Path) -> str:
     if not unknown and open_prs is not None:
         L.append("- Остальное из объявленного объёма проверено.")
 
-    # 4. Где нужно решение.
+
     L += ["", "## Где нужно твоё решение", ""]
     asks = []
     if b.get("kind") == "unreadable":
@@ -359,7 +359,7 @@ def format_brief(delta: dict, root: Path) -> str:
     else:
         L.append("- Ничего не жду. Решений от тебя сейчас не требуется.")
 
-    # 5. Что важнее всего сегодня — ОДНО.
+
     L += ["", "## Что важнее всего сегодня", ""]
     if bad:
         L.append(f"Разобрать «{bad[0]['check']}»: {bad[0]['detail'][:160]}")
@@ -376,25 +376,25 @@ def format_brief(delta: dict, root: Path) -> str:
     return "\n".join(L)
 
 
-# ─── КЛАСС A: детерминированный автофикс в worktree -> ОДИН черновой PR за ночь ────────────────
-#
-# Owner decision ep-2026-08-14-nightly-review, четыре класса правок:
-#   A — детерминированное, обратимое, не меняющее поведение: можно автоматически, но НИКОГДА в main;
-#       worktree -> проверки -> draft PR. B кит готовит, мержит человек. C — только рекомендация.
-#       D (секрет/сломанный main/выключенный security-гейт) — срочно, не дожидаясь утра.
-#
-# КЛАСС A НА СТАРТЕ ПУСТ. Какие ИМЕННО пункты допускаются к автоматической правке — решение
-# владельца по одному, и только после измеренной точности v0 (human_decision в карточке работы).
-# Поэтому реестр фиксеров существует, но ВКЛЮЧЁННЫЙ список по умолчанию пуст (fail-closed): фиксер
-# ездит выключенным, владелец открывает его отдельным решением. Ничего не правится, пока список пуст.
-#
-# ГРАНИЦЫ (все механизмами, не на словах):
-#   · никогда в main — worktree.add отказывает main/master, PR всегда черновой, слияние не делаем;
-#   · не более ОДНОГО PR за ночь — одна стабильная ветка + идемпотентный open_draft_pr (обновляет);
-#   · ноль вызовов модели — класс A детерминирован (Budget(max_model_calls=0) как заявленный инвариант);
-#   · kill-switch — env AI_OPS_NIGHTLY_AUTOFIX=off или файл-сигнал; пустой список — тоже «выключено»;
-#   · откат при провале проверки — в worktree.apply_fixes_in_worktree (per-fixer revert / force remove);
-#   · unknown не чинится — берём только доказанные расхождения, «не проверено» не трогаем.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 NIGHTLY_AUTOFIX_ENV = "AI_OPS_NIGHTLY_AUTOFIX"          # =off (любой регистр) -> глушим
 AUTOFIX_OFF_SENTINEL = ".ai/project/nightly-review/autofix-off"
@@ -436,8 +436,8 @@ def _fix_trailing_whitespace(globs):
     return apply
 
 
-# Реестр фиксеров класса A. Ключ -> FixerSpec. ВКЛЮЧАЮТСЯ отдельным решением владельца (см. ниже);
-# по умолчанию не включён НИ ОДИН. Эталонный фиксер держим на узком allowlist (док-Markdown).
+
+
 CLASS_A_FIXERS = {
     "trailing-whitespace": FixerSpec(
         "trailing-whitespace",
@@ -497,8 +497,8 @@ def run_autofix(root: Path, *, dry_run: bool = False, enabled=None, date: str | 
                 "reason": "класс A пуст — включённых фиксеров нет (открывается решением владельца)"}
 
     pol = policy if policy is not None else policy_engine.load_policy(root)
-    # Черновой PR — действие уровня «подготовить» (кит готовит, мержит человек). suggest = даже не
-    # готовим, только рекомендуем. prepare и выше — готовим черновой PR (но НЕ мержим никогда).
+
+
     if policy_engine.level_for("nightly_autofix", pol) == "suggest":
         return {**result, "status": "suggest-only",
                 "reason": "policy: nightly_autofix=suggest — только рекомендация, правку не готовлю"}
@@ -579,14 +579,14 @@ def run_nightly(root: Path, *, since: str | None = None, deliver: bool = True,
     -> {"brief", "receipt"|None, "baseline"}. Это ровно то, что зовёт сгенерированный CI-workflow.
     """
     root = Path(root)
-    # Ротация фокуса СДВИГАЕТСЯ здесь (реальный прогон), а не при показе брифа: за цикл проходят все
-    # оси. Курсор персистится (своё состояние обзора).
+
+
     focus = nd.rotate_focus(root, advance=True)
     delta = collect_delta(root, since, focus=focus)
     brief = format_brief(delta, root)
-    # Записываем находки ПОСЛЕ брифа: он сравнивался с прошлой историей, а теперь текущий обзор —
-    # точка сравнения для следующего. Осевые счётчики ложатся в ТУ ЖЕ запись (оси питают недельный
-    # тренд, не второй журнал). Единственная запись помимо состояния обзора — граница v0 цела.
+
+
+
     record_history(root, delta.get("findings", []), axis_counts=delta.get("axis_counts"))
     receipt = deliver_brief(root, brief, date=date) if deliver else None
     return {"brief": brief, "receipt": receipt, "baseline": delta.get("baseline")}
@@ -619,13 +619,13 @@ def main():
     args = ap.parse_args()
 
     if args.selftest:
-        # ЧЕСТНЫЙ --selftest (фаза 0, 19.08.2026). Здесь печаталась строка о пройденном
-        # селфтесте и три строки «... : OK» — без единого вызова проверяемых функций. То есть
-        # модуль УТВЕРЖДАЛ проверку, которой не было: ровно класс «объявлено, но не
-        # исполняется», против которого стоит весь кит (ср. R-31/R-32 — две фиктивные проверки
-        # в валидаторах). Образец честной формы — devtools/mutation_probe.py: модуль объясняет
-        # себя и называет, где лежат его настоящие проверки. Правило репозитория (AGENTS.md):
-        # тест модуля живёт в tests/, а не в продакшн-модуле, который едет в child-репозиторий.
+
+
+
+
+
+
+
         print(__doc__)
         print("Проверки модуля — в tests/unit/ (AGENTS.md: selftest не живёт в продакшн-модуле).")
         return 0
@@ -636,9 +636,9 @@ def main():
         return 1
 
     if args.confirm:
-        # ПОДТВЕРЖДЕНИЕ — ДЕЙСТВИЕ ЧЕЛОВЕКА, а не факт отправки брифа. Отправленный и разобранный
-        # обзор — разные вещи, и точку отсчёта двигает второе. Иначе пропущенная ночь молча
-        # теряла бы изменения, а разобранная дважды показывала одни и те же находки.
+
+
+
         rec = confirm_review(root, dismissed=args.dismiss)
         print(f"обзор подтверждён на {rec['commit_sha'] or 'неизвестном коммите'} "
               f"({rec['confirmed_at']}) — завтрашняя дельта пойдёт отсюда")
@@ -649,9 +649,9 @@ def main():
         return 0
 
     if args.autofix:
-        # КЛАСС A: детерминированный автофикс в worktree -> один черновой PR. По умолчанию класс A
-        # пуст (fail-closed) — тогда честно скажет, что ничего не правил и почему. Никогда не пишет
-        # в main и не мержит.
+
+
+
         res = run_autofix(root, dry_run=args.dry_run)
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
@@ -675,7 +675,7 @@ def main():
         return 0
 
     if args.deliver:
-        # НОЧНОЙ ПРОГОН: бриф не в stdout, а ДОСТАВЛЕН владельцу (произведён ≠ доставлен).
+
         out = run_nightly(root, since=args.since)
         if args.json:
             print(json.dumps(out, indent=2, ensure_ascii=False))

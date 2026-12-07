@@ -30,19 +30,19 @@ import re
 import subprocess
 from collections.abc import Mapping, Sequence
 
-# Символы, которые оболочка ВЫЧИСЛЯЕТ, когда они стоят вне кавычек. `~` и `#` особые только в
-# начале слова — внутри (`a#b`, `x~y`) это обычные буквы, и так же их читает оболочка.
+
+
 _SHELL_ONLY = set("|&;<>()`$*?[{\n")
 _WORD_START_ONLY = set("~#")
-# Встроенные команды: отдельного бинаря нет или он ведёт себя иначе (`echo` в dash разворачивает
-# `\n`, `/bin/echo` — нет). Запуск списком изменил бы результат, поэтому они — дело оболочки.
+
+
 SHELL_BUILTINS = frozenset({
     "cd", "export", "source", ".", "exit", "set", "unset", "alias", "unalias", "eval", "exec",
     "trap", "ulimit", "umask", "type", "command", "read", "wait", ":", "shift", "return",
     "readonly", "local", "times", "hash", "getopts", "jobs", "fg", "bg", "echo",
 })
-# Зарезервированные слова: на месте команды оболочка читает их как синтаксис (`if`, `for`, `!`),
-# а запуск списком искал бы бинарь с таким именем. `{` отсекает `_SHELL_ONLY` раньше.
+
+
 SHELL_RESERVED = frozenset({
     "!", "if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "while", "until",
     "for", "in", "}", "[[", "]]", "function", "select", "time",
@@ -198,8 +198,8 @@ class _Commands:
         if not self.raw:
             return
         if self.redirect_target:
-            # bash режет `>&-marker` на `>&-` и КОМАНДУ `marker`; dash — синтаксическая ошибка.
-            # Разборщики расходятся -> только однозначная цель, остальное — отказ.
+
+
             if self.dup_target and not _DUP_TARGET.fullmatch("".join(self.raw)):
                 raise NeedsShell("цель `<&`/`>&` — не номер потока и не `-`")
             self.redirect_target = self.dup_target = False
@@ -303,11 +303,11 @@ def simple_commands(command: str) -> list[list[Word]]:
                 acc.end_word()
             if acc.redirect_target:
                 raise NeedsShell("перенаправление без цели")
-            # Оператор — только POSIX-токен: `<` `>` `>>` `<&` `>&` `<>` `>|` (`<<`/`<<-` — отказ).
-            # Дальше — слово-цель (для `<&`/`>&` это цифра или `-`, но разбирается как любое
-            # слово). `|`, `&`, `;` сразу за оператором — НЕ часть оператора: это разделитель,
-            # и до цели он даёт отказ «перенаправление без цели». Прежний жадный цикл вбирал
-            # `|`/`&`/`-` в оператор, и `pytest >-|marker` прятал команду marker в «цель».
+
+
+
+
+
             nxt = s[i + 1:i + 2]
             if c == "<" and nxt == "<":
                 raise NeedsShell("here-document")
@@ -332,8 +332,10 @@ def run(argv: Sequence[str], *, cwd: str | os.PathLike[str] | None = None,
 
     `subprocess.TimeoutExpired` пробрасывается: у каждого вызывающего своя реакция на таймаут."""
     try:
+
+
         return subprocess.run(list(argv), cwd=cwd, env=env, timeout=timeout,
-                              capture_output=True, text=text)
+                              capture_output=True, text=text, errors="replace" if text else None)
     except FileNotFoundError:
         if cwd is not None and not os.path.isdir(cwd):
             raise                          # нет каталога, а не бинаря — это не «команда не найдена»

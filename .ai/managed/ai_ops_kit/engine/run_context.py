@@ -17,6 +17,7 @@ execute+fix-loop, delivery) НЕ выносятся простым `def helper(.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -32,57 +33,67 @@ class RunContext:
     (`_helper(ctx)` вместо `_helper(ctx, child_root, features_dir, provider_name, …)`).
     """
 
-    # --- стабильные входы прогона (ставятся один раз фабрикой, не переписываются) ---
+
     child_root: Path
     features_dir: Path
     feature: Optional[str]
     provider_name: str
-    model: Any
+    model: Optional[str]
     runtime: str
 
-    # --- policy-группа (resume-policy-restore может переписать при resume) ---
+
+
+
+
     task_text: str
-    signals: dict
+    signals: dict[str, Any]
     sandbox: bool
     baseline_diff: bool
     require_fix: bool
     author: bool
     review: bool
     open_pr: bool
-    write_scope: Any
-    # Потолок шагов tool-loop. Значение по умолчанию (--max-steps, дефолт 40) — ПРЕДОХРАНИТЕЛЬ от
-    # убежавшего писателя, а не рабочая точка: типовой расход — единицы шагов у QUICK и низкие
-    # десятки у полного цикла reasoning-модели, «читающего по кругу» ловит анти-флейл в run_loop
-    # (max_consecutive_reads), а этот потолок лишь внешняя граница. Измеренного по task_type корпуса
-    # в репозитории пока нет, поэтому 40 — задокументированный предохранитель с явным запасом над
-    # наблюдаемым расходом, а не магический оптимум (см. #602).
+    write_scope: Optional[list[str]]
+
+
+
+
+
+
     max_steps: int
-    base: Any
+    base: Optional[str]
+    verification_intent: str = "merge_candidate"  # transient: пакет draft / финальная проверка
     replan: bool = False
     saved_task: Optional[str] = None       # F-027: продуктовая задача исходного прогона
-    base_binding: Optional[dict] = None    # BaseBinding (ref+sha+mode+source)
+    base_binding: Optional[dict[str, Any]] = None    # BaseBinding (ref+sha+mode+source)
 
-    # --- routing/trust-группа (model-routing пишет; fix-loop-эскалация читает) ---
-    writer_model: Any = None
-    writer_prov: Optional[Callable] = None
-    rev_model: Any = None
-    rev_prov: Optional[Callable] = None
-    model_resolution: Optional[dict] = None
+
+    writer_model: Optional[str] = None
+    writer_prov: Optional[Callable[[str], str]] = None
+    rev_model: Optional[str] = None
+    rev_prov: Optional[Callable[[str], str]] = None
+    model_resolution: Optional[dict[str, Any]] = None
     sec_qualified: bool = False
-    klp_by_env: Optional[dict] = None
-    trust_cache: dict = field(default_factory=dict)
+    klp_by_env: Optional[dict[str, Any]] = None
+    trust_cache: dict[str, dict[str, Any]] = field(default_factory=dict)
     trust_now: Optional[str] = None
-    trust_env: Optional[dict] = None
+    trust_env: Optional[dict[str, str]] = None
 
-    # --- предложители (execute+fix-loop перевязывает при эскалации) ---
-    prop: Optional[Callable] = None
-    rev_prop: Optional[Callable] = None
-    auth_prop: Optional[Callable] = None
+
+    prop: Optional[Callable[[str], dict[str, Any]]] = None
+
+    rev_prop: Optional[Callable[[str], str | dict[str, Any]]] = None
+    auth_prop: Optional[Callable[[str], str | dict[str, Any]]] = None
 
     @classmethod
-    def from_run_args(cls, *, task_text, signals, child_root, features_dir, feature,
-                      provider_name, model, runtime, sandbox, baseline_diff, require_fix,
-                      author, review, open_pr, write_scope, max_steps, base, replan=False):
+    def from_run_args(
+        cls, *, task_text: str, signals: Mapping[str, Any] | None,
+        child_root: str | Path, features_dir: str | Path | None, feature: str | None,
+        provider_name: str, model: str | None, runtime: str, sandbox: bool,
+        baseline_diff: bool, require_fix: bool, author: bool, review: bool,
+        open_pr: bool, write_scope: list[str] | None, max_steps: int, base: str | None,
+        replan: bool = False, verification_intent: str = "merge_candidate",
+    ) -> RunContext:
         """Собрать ctx из аргументов `run()`.
 
         Идемпотентная нормализация: `signals` копируется (не мутируем чужой dict) и
@@ -100,4 +111,5 @@ class RunContext:
             task_text=task_text, signals=_sig, sandbox=sandbox, baseline_diff=baseline_diff,
             require_fix=require_fix, author=author, review=review, open_pr=open_pr,
             write_scope=write_scope, max_steps=max_steps, base=base, replan=replan,
+            verification_intent=verification_intent,
         )

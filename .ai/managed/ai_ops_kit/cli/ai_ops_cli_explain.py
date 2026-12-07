@@ -12,13 +12,13 @@ import json
 from pathlib import Path
 
 
-# ── ai-ops explain (#539): владельческая карточка «что с моей задачей прямо сейчас» ──────────────
-# Одна карточка на один вопрос владельца: какая задача, на какой она стадии, что готово, что идёт,
-# ЧТО МЕШАЕТ И ПОЧЕМУ (последствием, простыми словами — не гейтом и не трейсбеком), следующий шаг и
-# оценка стоимости. Команда ТОЛЬКО ЧИТАЕТ: реестр идущих работ, workitem дочки, живой статус-док
-# (living_status.describe — read-only, не бросает) и журнал расхода (usage-ledger). Ничего не пишет
-# и ничего не сверяет с записью (в отличие от `status`, который снятое сверкой ПЕРСИСТИТ) — поэтому
-# обработчик проб-свободен и живёт здесь, а не в ai_ops_cli.py.
+
+
+
+
+
+
+
 
 _EXPLAIN_STATUS_LABEL = {
     "draft": "заведена, ещё не оценивалась",
@@ -329,8 +329,8 @@ def _explain_message(state):
     st = f["status"]
     label = _EXPLAIN_STATUS_LABEL.get(st, "в работе")
     cost = state.get("cost") or {}
-    # Имя ветки — жаргон для product-аудитории (как SHA/gate-id): держим его в technical, а в
-    # продуктовой строке говорим состоянием, не идентификатором. #539 judge-fix.
+
+
     where = ("Работа идёт." if f.get("branch") else "Работа начата.")
     blocker = _explain_blocker(st, f.get("human_approval"), state.get("conflicts") or [])
     if blocker:
@@ -339,8 +339,8 @@ def _explain_message(state):
     else:
         why = "Сейчас ничего не мешает — работа продолжается."
         status = "ok"
-    # Точную команду продолжения (с внутренним wi-id) держим в технических деталях — в
-    # продуктовый next-step она не летит (#958). Кита можно продолжить и словом «продолжай».
+
+
     cmd = _explain_next_command(st, f["wid"], f["task"])
     technical = {"работа": f["wid"], "workflow": f.get("workflow") or "—", "статус": st,
                  "гейтов в плане": state.get("gates") if state.get("gates") is not None else "—",
@@ -367,8 +367,8 @@ def _intent_explain(task, child_root, signals, a):
     else:
         print(presenter.render(_explain_message(state),
                                audience=presenter.audience_from_config(Path(child_root))))
-    # Код возврата — ГОТОВНОСТЬ ОТВЕТИТЬ, а не наличие работы: карточка собрана -> 0; недостоверный
-    # реестр (собрать честно не смогли) -> 1. «Ничего не идёт» — это ответ, а не отказ, поэтому 0.
+
+
     return 0 if state.get("registry_ok") else 1
 
 

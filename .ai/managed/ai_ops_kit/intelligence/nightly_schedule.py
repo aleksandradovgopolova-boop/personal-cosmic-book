@@ -73,7 +73,7 @@ def _cron_of_nightly_workflow(root: Path) -> str | None:
             continue
         if not isinstance(doc, dict):
             continue
-        # PyYAML разбирает `on:` в YAML 1.1 как булев ключ True — учитываем оба написания.
+
         on = doc.get("on", doc.get(True))
         sched = on.get("schedule") if isinstance(on, dict) else None
         if isinstance(sched, list):
@@ -126,10 +126,10 @@ def _workflow_yaml(cron: str, script_rel: str) -> str:
         "  review:\n"
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
-        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
         "        with:\n"
         "          fetch-depth: 0\n"
-        "      - uses: actions/setup-python@v5\n"
+        "      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5\n"
         "        with:\n"
         "          python-version: \"3.12\"\n"
         "      - run: pip install pyyaml\n"

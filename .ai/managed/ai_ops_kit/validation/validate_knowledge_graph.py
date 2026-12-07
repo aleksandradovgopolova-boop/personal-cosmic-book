@@ -81,11 +81,11 @@ def validate_graph(graph_path: Path, types, rels):
     return errors
 
 
-# Стабильные подстроки, которые печатает `validate_graph` для разных классов ошибок. По ним
-# различаем ошибку СЛОВАРЯ ТИПОВ (тип/связь, которых реестр ещё не знает — признак того, что
-# установленный registry/entities.yaml отстал от сборщика графа) и порчу данных проекта (ссылка на
-# несуществующий узел). Классификатор — чистые строки, без импортов вверх: слой validation остаётся
-# stdlib+pyyaml. Подстроки берём ровно из формулировок выше (fail(...)); менять их — менять и здесь.
+
+
+
+
+
 _ERR_UNKNOWN_NODE_TYPE = "вне registry/entities.yaml"      # узел '<id>': тип '<t>' вне registry/…
 _ERR_DISALLOWED_TRIPLE = "не разрешена registry/entities.yaml"  # связь A -r-> B не разрешена registry/…
 _ERR_DANGLING = "не существует"                            # ребро …: узел '<id>' не существует

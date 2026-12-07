@@ -23,11 +23,11 @@ import yaml
 from datetime import datetime
 from pathlib import Path
 
-# ХРАНЕНИЕ — РЯДОМ С ОСТАЛЬНЫМ СОСТОЯНИЕМ ОБЗОРА (`last-confirmed.json`, `feedback/`, `briefs/`).
-# Один файл-журнал: как `confirmed_at`, это состояние самого обзора, а не продуктовые данные.
+
+
 HISTORY_REL = ".ai/project/nightly-review/history.yaml"
 
-# ОКНО ТРЕНДА — НЕДЕЛЯ. Обзор ежедневный; недельное окно показывает направление, не шум суток.
+
 TREND_WINDOW_DAYS = 7
 
 

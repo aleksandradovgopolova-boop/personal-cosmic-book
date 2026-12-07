@@ -30,9 +30,9 @@ from ai_ops_kit.planning import repo_audit
 
 VERIFIED, INFERRED, UNKNOWN = "verified", "inferred", "unknown"
 
-# Разделы, которые генератор из кода достоверно НЕ выводит: их заполняет владелец (grounded в
-# VISION/AGENTS), и перегенерация обязана их СОХРАНИТЬ, а не затереть на «неизвестно». Остальные
-# разделы — машинные снимки (версия, здоровье, статус…), их перегенерируют на релизе/вехе.
+
+
+
 OWNER_SECTIONS = ("Название и описание", "Аудитория и проблема", "Owner и команда")
 
 _H = re.compile(r"^#{1,6}\s+(.*\S)\s*$", re.MULTILINE)
@@ -77,7 +77,7 @@ def _latest_tag(root: Path) -> str | None:
     `release_history` из repo_audit — это `git tag --list` в лексикографическом порядке, где `v0.8.0`
     идёт раньше `3.36.12`. Называть первый «последним релизом» — фактическая ошибка; берём по дате.
     """
-    # Единый вход к git с таймаутом (см. shared/gitio). OSError (нет git) по-прежнему -> None.
+
     import subprocess
     try:
         rc, out, _ = git(root, "for-each-ref", "--sort=-creatordate",
@@ -136,12 +136,12 @@ def sections(repo_root: Path, evidence: dict | None = None) -> dict:
     title, desc = _readme_summary(root)
     version = (_read(root, "VERSION") or "").strip() or None
     releases = ev.get("release_history")
-    # Свежий тег по дате; fallback на список repo_audit, если git недоступен (тогда честно «один из»).
+
     last_release = _latest_tag(root) or (releases[0] if releases else None)
 
     out = {}
 
-    # 1. Название и описание — README, если есть; иначе честный пробел.
+
     if title or desc:
         out["Название и описание"] = {
             "state": INFERRED, "source": "README.md",
@@ -150,11 +150,11 @@ def sections(repo_root: Path, evidence: dict | None = None) -> dict:
         out["Название и описание"] = _unknown("в README нет заголовка/описания; назвать продукт "
                                               "должен владелец")
 
-    # 2. Аудитория и проблема — НЕ выводится из кода (contour reconstruction: none).
+
     out["Аудитория и проблема"] = _unknown("аудитория и Problem/JTBD из кода не выводятся — нужен "
                                            "ответ владельца (контур product_strategy)")
 
-    # 3. Repository и окружения — факт: имя репо, стек, наличие контейнеров/CI. production — за владельцем.
+
     stack = None
     prof = ev.get("profile") or {}
     if isinstance(prof, dict):
@@ -171,18 +171,18 @@ def sections(repo_root: Path, evidence: dict | None = None) -> dict:
                  + (". " + "; ".join(envs) if envs else "")
                  + ". Какое окружение считать production — за владельцем."}
 
-    # 4. Owner и команда — намерение владельца, не факт репозитория.
+
     out["Owner и команда"] = _unknown("владелец и команда из кода достоверно не выводятся — назвать "
                                       "должен человек")
 
-    # 5. Статус и зрелость — класс из classify() (inferred, подтверждает владелец).
+
     out["Статус и зрелость"] = {
         "state": INFERRED, "source": "repo_audit.classify",
         "value": f"Класс: **{cls.get('class')}** (уверенность {cls.get('confidence')}). "
                  f"{'; '.join(cls.get('reasons') or []) or 'признаки зрелости не собраны'}. "
                  f"Подтверждение владельца желательно."}
 
-    # 6. Здоровье — три отдельных сигнала. Product: нечем измерить -> unknown, НЕ Green.
+
     tech = _tech_health(ev)
     out["Здоровье (продукт / технологии / delivery)"] = {
         "state": INFERRED if tech["state"] != UNKNOWN else UNKNOWN,
@@ -191,7 +191,7 @@ def sections(repo_root: Path, evidence: dict | None = None) -> dict:
                  f"Технологии: **{tech['band']}** — {tech['reason']}. "
                  f"Delivery: {_delivery_health(ev)}."}
 
-    # 7. Версия и последний релиз — VERSION + теги.
+
     if version or last_release:
         out["Версия и последний релиз"] = {
             "state": VERIFIED, "source": "VERSION, git tags",
@@ -201,10 +201,10 @@ def sections(repo_root: Path, evidence: dict | None = None) -> dict:
     else:
         out["Версия и последний релиз"] = _unknown("нет ни VERSION, ни тегов — версию назвать нечем")
 
-    # 8. Текущий milestone и прогресс — из плана/roadmap; иначе честный пробел.
+
     out["Текущий milestone и прогресс"] = _milestone(root)
 
-    # 9. Риски и зависимости — зависимости выводимы (манифесты/API), риски продукта — нет.
+
     deps = list(ev.get("dependency_manifests") or []) + list(ev.get("api_schemas") or [])
     out["Риски и зависимости"] = {
         "state": INFERRED, "source": "манифесты зависимостей, API-схемы",
@@ -215,17 +215,19 @@ def sections(repo_root: Path, evidence: dict | None = None) -> dict:
 
 
 def _tech_health(ev: dict) -> dict:
-    """Техническое здоровье из наблюдаемого: CI + тесты. unknown, если дерево нечитаемо."""
+    """Inventory показывает наличие проверок, но не результат их исполнения (#1257)."""
     if not ev.get("tree_readable"):
         return {"state": UNKNOWN, "band": "unknown", "reason": "дерево репозитория нечитаемо"}
     ci = bool(ev.get("ci"))
     tests = (ev.get("test_files") or 0) > 0
     if ci and tests:
-        return {"state": INFERRED, "band": "Green", "reason": "есть CI и тесты"}
-    if ci or tests:
-        return {"state": INFERRED, "band": "Yellow",
-                "reason": "есть " + ("CI, но тестов не видно" if ci else "тесты, но CI не найден")}
-    return {"state": INFERRED, "band": "Red", "reason": "ни CI, ни тестов не найдено"}
+        inventory = "есть CI и тесты"
+    elif ci or tests:
+        inventory = "есть " + ("CI, но тестов не видно" if ci else "тесты, но CI не найден")
+    else:
+        inventory = "ни CI, ни тестов не найдено"
+    return {"state": UNKNOWN, "band": "unknown",
+            "reason": inventory + "; результаты прогонов не проверены"}
 
 
 def _product_metrics_defined(root: Path) -> bool:
@@ -307,9 +309,9 @@ def _milestone(root: Path) -> dict:
     цель для пользователя и связанные направления. Ключа нет — откат к прежнему прокси целиком
     сохранён (молодой репозиторий без плана видит то же, что раньше).
     """
-    # 1. ИМЕНОВАННЫЙ текущий milestone плана. Читаем через штатный загрузчик (он же резолвит путь
-    #    плана в монорепо и падает PlanCorrupt на битом файле — на который откат к прокси честнее
-    #    выдумывания вехи). Импорт локальный: планировщик тянут только когда паспорт правда строят.
+
+
+
     from ai_ops_kit.planning import delivery_plan as _plan
     try:
         plan = _plan.load(root)
@@ -327,23 +329,23 @@ def _milestone(root: Path) -> dict:
             return {"state": VERIFIED, "source": "planning/plan.yaml -> current_milestone",
                     "value": value}
 
-    # 2. Откат (прежнее поведение): прокси из горизонта «Сейчас» ROADMAP.
-    # Горизонт читаем НЕ по литералу `Now`: канонический roadmap кита и русскоязычных дочек называет
-    # его «Сейчас» (`ai_ops_kit/planning/roadmap.py -> HORIZONS`, где `now` = «сейчас»|«now»). Прежде
-    # здесь стояло `if "now" in headers`, и на своём же roadmap кит выдавал «milestone неизвестно» —
-    # паспорт не мог прочитать собственное направление. Теперь горизонт находит тот же парсер, что и
-    # контракт roadmap, поэтому и «Сейчас», и «Now» одинаково распознаются.
-    # Единый резолвер направления (SR-2): прежде читали `ROADMAP.md` ИЛИ `.ai-ops/ROADMAP.md` —
-    # два пути в одной строке означали, что канонический источник не определён. Теперь путь решает
-    # одно место (roadmap.resolve_roadmap_path), общее с health/drift/planning.
+
+
+
+
+
+
+
+
+
     from ai_ops_kit.planning import roadmap as _roadmap
     rp = _roadmap.resolve_roadmap_path(root)
     if rp.is_file():
         now = _roadmap.parse(rp.read_text(encoding="utf-8")).get("now") or {}
         items = now.get("items") or []
         if items:
-            # Пункты «Сейчас» — маркированные строки; берём их первые строки (суть направления),
-            # сняв markdown-маркер и inline-комментарии.
+
+
             body = " · ".join(_HTML_COMMENT.sub("", i).lstrip("-*").strip() for i in items)
             body = body.strip()
             if body:
@@ -419,8 +421,8 @@ def merge_owner_sections(existing: str, generated: str, reg: dict | None = None)
     seen = set()
     for title, body in ex_secs:
         seen.add(title)
-        # Владельческий раздел — дословно; машинный, известный генератору — свежий снимок; раздел,
-        # который генератор не знает, тоже оставляем как есть (не роняем чужое содержимое).
+
+
         keep = title in OWNER_SECTIONS or title not in gen_body
         out.append(f"## {title}{body if keep else gen_body[title]}")
     for title, body in gen_secs:
