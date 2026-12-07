@@ -111,12 +111,12 @@ def _norm(p: str) -> str:
     return (p or "").strip().lstrip("./")
 
 
-# Документация и новостные/квалификационные артефакты. Это НЕ исходный код территории: markdown
-# ничего не исполняет, а план-синк-PR (ROADMAP.md + newsfragments/*.md + qualification/*.md) —
-# работа одной руки координатора, ровно как чистый бухгалтерский PR из координационных файлов.
-# Считать их «кодом» значило краснить КАЖДЫЙ законный план-синк (например #425) ложным «PR
-# смешивает код с координацией». Замер 20.08.2026 (четыре ленты) касался ИСХОДНОГО кода: правка
-# кода ловит DIRTY на чужой мёрж — доки этой дорожки N² не создают.
+
+
+
+
+
+
 _DOC_SUFFIXES = (".md",)
 _DOC_PREFIXES = ("docs/", "newsfragments/")
 
@@ -201,20 +201,20 @@ def diff_mixes_code_with_coordination(changed: list, coord: list, markers=None) 
             doc_hits.append(f)          # документация — не код территории, DIRTY-дорожку N² не растит
         else:
             code_hits.append(f)
-    # Смешением считается ТОЛЬКО код + координация. Документация (ROADMAP.md, newsfragments/*.md,
-    # qualification/*.md, docs/**) — работа одной руки координатора, как и чистый бухгалтерский PR;
-    # план-синк из плана и доков законен и обязан проходить. Замер 20.08.2026 (четыре ленты) — про
-    # ИСХОДНЫЙ код: смешение с реальным кодом (даже тестом) по-прежнему взводит DIRTY и краснит.
-    #
-    # #384 (замер 01.09.2026, wow-repo). ИСКЛЮЧЕНИЕ — install/update-PR кита. Апдейт САМ порождает
-    # правку плана/истории (миграция закрытых работ в history), а первый заезд на голый main
-    # неизбежно вносит и весь план-стор — эти координационные правки суть вывод миграции апдейта, а
-    # НЕ рука параллельной ленты. Такой PR машинный (одна рука), DIRTY-дорожки N² не создаёт. Без
-    # исключения гейт по построению не пропускал бы НИ ОДИН апдейт кита с миграцией и НИ ОДИН первый
-    # заезд на новую дочку. Признак апдейта структурный — файл из `kit_update_markers` реестра в
-    # диффе (по умолчанию `.ai/managed/VERSION`); `markers=None` -> тот же безопасный дефолт.
+
+
+
+
+
+
+
+
+
+
+
+
     kit_update = is_kit_update_diff(changed, markers=markers)
-    # Релиз кита (release_bump бампит все поверхности) — одна машинная рука, не параллельная лента.
+
     kit_release = is_kit_release_diff(changed)
     return {"mixed": bool(coord_hits) and bool(code_hits) and not kit_update and not kit_release,
             "coordination": sorted(coord_hits), "code": sorted(code_hits),
@@ -256,8 +256,8 @@ def assess(root, base=None, defaults=None, include_worktree=False) -> dict:
                     f"{', '.join(mix['coordination'])} — миграция апдейта, а не параллельная работа; "
                     "смешение DIRTY не взводит (#384)."]
             elif mix["kit_release"] and mix["coordination"] and mix["code"]:
-                # Не нарушение — релиз самого кита: release_bump одной командой бампит VERSION, manifest,
-                # release-claims и release-notes. Одна машинная рука, DIRTY-дорожки N² не создаёт.
+
+
                 rep["notes"] = rep.get("notes", []) + [
                     "релиз-PR кита (release_bump бампит все поверхности VERSION/manifest/release-claims/"
                     f"release-notes): правки {', '.join(mix['coordination'])} — машинный выпуск, а не "
@@ -290,8 +290,8 @@ def main(argv):
     import json
     rep = assess(root, base=base, defaults=defaults)
     print(json.dumps(rep, ensure_ascii=False, indent=2) if js else render(rep))
-    # НЕ БЛОКИРУЕТ по умолчанию (dp-002): новый гейт обкатывается non-blocking. С --strict —
-    # ненулевой код на настоящем нарушении (план или смешанный дифф), но не на «не проверено».
+
+
     if strict and rep.get("checked") and (rep.get("diff") or {}).get("mixed"):
         return 1
     return 0

@@ -32,8 +32,8 @@ from pathlib import Path
 
 # pyproject.toml: где действительно живут зависимости.
 _PY_ARRAY_KEYS = (("project", "dependencies"), ("build-system", "requires"))
-# Секции-ТАБЛИЦЫ, где ключ и есть имя пакета. `project.optional-dependencies` сюда НЕ входит:
-# там ключ — имя группы (`dev`, `test`), а зависимости лежат в массиве-значении.
+
+
 _PY_TABLE_SECTIONS = ("tool.poetry.dependencies", "tool.poetry.dev-dependencies")
 # Cargo.toml: секции-таблицы, где ключ — имя крейта.
 _CARGO_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
@@ -50,11 +50,11 @@ def _requirement_name(spec: str) -> str:
 def _is_dep_section(name: str, section: str) -> bool:
     """Секция таблицы, в которой КЛЮЧ — это имя зависимости."""
     if name == "Cargo.toml":
-        # `[dependencies]`, `[dev-dependencies]`, `[target.'cfg(...)'.dependencies]`
+
         return section in _CARGO_SECTIONS or section.split(".")[-1] in _CARGO_SECTIONS
     if section in _PY_TABLE_SECTIONS:
         return True
-    # `[tool.poetry.group.<имя>.dependencies]`
+
     return section.startswith("tool.poetry.group.") and section.endswith(".dependencies")
 
 
@@ -110,7 +110,7 @@ def _toml_dep_names_scanned(text: str, manifest_name: str) -> set:
         key, _, value = line.partition("=")
         key = key.strip().strip("\"'")
         if value.lstrip().startswith("["):
-            # Массив спецификаций — только в объявленных местах.
+
             if (section, key) in _PY_ARRAY_KEYS or section == "project.optional-dependencies":
                 take_specs(value)
                 in_array = "]" not in value
@@ -135,12 +135,12 @@ def _dep_names(path, text):
         for ln in text.splitlines():
             ln = ln.strip()
             if ln and not ln.startswith("#"):
-                # maxsplit=1 по имени: позиционная передача объявлена устаревшей в Python 3.13
-                # и подлежит удалению. Пол объявлен (3.9), потолка у requires-python нет —
-                # значит кит однажды поедет на интерпретаторе, где это TypeError.
+
+
+
                 deps.add(re.split(r"[<>=!~\[ ]", ln, maxsplit=1)[0].strip().lower())
     elif name == "go.mod":
-        # обе формы: однострочная `require github.com/x/y v1.2.3` и блок `require ( ... )`
+
         for m in re.finditer(r"^\s*(?:require\s+)?([\w][\w./\-]+)\s+v\d", text, re.M):
             if m.group(1) != "require":
                 deps.add(m.group(1))

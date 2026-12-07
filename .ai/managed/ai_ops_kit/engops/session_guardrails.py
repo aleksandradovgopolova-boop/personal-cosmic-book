@@ -17,8 +17,11 @@ CLI:  session_guardrails.py <child_root> [--workitem WID] [--context N] [--next-
 from __future__ import annotations
 
 import json
+import os
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from ai_ops_kit.shared import _bootstrap  # noqa: E402
 from ai_ops_kit.engops import session_telemetry  # noqa: E402
@@ -34,43 +37,43 @@ SESSION_ECONOMY_DEFAULTS = {
     "new_session_recommended_at": 400000,
     "one_task_per_session": True,
     "allow_cross_task_session": False,
-    # ПОТОЛОК СЕССИИ, а не одного прогона (2026-08-13). `engine/budget.py` ограничивает прогон
-    # (max_model_calls/max_cost), `gates/economic_preflight` и ledger — вызовы моделей кита. Ни один
-    # из них не видел главный источник расхода: сессию, которая живёт неделями и на КАЖДОМ ходе
-    # заново оплачивает перечитывание истории. Считается по суммарным токенам всех ходов сессии,
-    # включая кэш-чтения — именно они и есть плата за перечитывание.
-    #
-    # Число стартовое и калибруется, как и пороги контекста. Замер по двум настоящим транскриптам:
-    # рабочая сессия на 45 ходов — 3.5M токенов; сессия, прожившая с 18.07 по 04.08 с девятью
-    # компакциями — 2.9 МЛРД токенов при контексте 405k. Второй случай — ровно тот, который пороги
-    # контекста не ловят: контекст «нормальный» после компакции, а перечитывание уже оплачено.
+
+
+
+
+
+
+
+
+
+
     "session_token_budget": 20000000,
-    # ПОТОЛОК ПРОЦЕССНОЙ ФАЗЫ (решение владельца 2026-08-17). Отдельный предмет измерения: не
-    # «сколько сессия прочитала всего», а «сколько ушло на ОПИСАНИЕ работы до первой правки кода».
-    # Замер поля (ИИ-Среда, 15.08.2026): две сессии из пяти сожгли по 200 000+ токенов на
-    # `onboard -> specify -> plan` и встали без кода — в потолок сессии (20M) это умещается целиком,
-    # поэтому он такое залипание не видел и увидеть не мог. Механизм — `engops/process_spend.py`.
+
+
+
+
+
     "process_spend_ceiling_before_code": 50000,
 }
 
 CONTEXT_STATES = ("normal", "attention", "compact_recommended", "new_session_recommended", "unknown")
 SPEND_STATES = ("normal", "attention", "over_budget", "unknown")
-# отношение следующей задачи к текущей (словарь WP2; здесь принимается как вход)
+
 CONTINUE_RELATIONS = ("same_task", "continuation")
 NEW_RELATIONS = ("new_independent_task", "new_product")
 
 
-# Виды артефактов модуля. Объявлены КОНСТАНТАМИ, потому что по ним идёт разводка проверки:
-# строковый литерал в двух местах — ровно то, чем ошибка «kind должен быть CompletionRitual»
-# и жила.
+
+
+
 RITUAL_KIND = "CompletionRitual"
 RECOMMENDATION_KIND = "SessionRecommendation"
 OUTCOMES = ("continue", "compact", "clear", "new_session", "defer")
-# Исходы, которые велят человеку уйти отсюда: они обязаны нести точную команду.
+
 COMMANDED_OUTCOMES = ("compact", "clear", "new_session")
 
 
-def load_policy(child_root):
+def load_policy(child_root: str | os.PathLike[str]) -> dict[str, Any]:
     """SessionEconomyPolicy из .ai-ops.yaml (session_economy), поверх дефолтов."""
     pol = dict(SESSION_ECONOMY_DEFAULTS)
     cfg_p = Path(child_root) / ".ai-ops.yaml"
@@ -85,7 +88,7 @@ def load_policy(child_root):
     return pol
 
 
-def classify_context(tokens, policy=None):
+def classify_context(tokens: float | None, policy: Mapping[str, Any] | None = None) -> str:
     """Порог гигиены контекста. None -> unknown (честно: без числа не классифицируем)."""
     p = policy or SESSION_ECONOMY_DEFAULTS
     if tokens is None:
@@ -99,7 +102,7 @@ def classify_context(tokens, policy=None):
     return "normal"
 
 
-def classify_session_spend(total_tokens, policy=None):
+def classify_session_spend(total_tokens: float | None, policy: Mapping[str, Any] | None = None) -> str:
     """Потолок РАСХОДА СЕССИИ. None -> unknown (без числа не классифицируем, и это не «норма»).
 
     Пороги контекста отвечают на «сколько сессия читает СЕЙЧАС», этот — на «сколько она прочитала
@@ -117,29 +120,29 @@ def classify_session_spend(total_tokens, policy=None):
     return "normal"
 
 
-def _tok(n):
+def _tok(n: int | float | None) -> str:
     return "н/д" if n is None else (f"{n / 1000000:.1f}M" if n >= 1000000
                                     else f"{n / 1000:.0f}k" if n >= 1000 else str(n))
 
 
-def _compact_cmd(wid):
+def _compact_cmd(wid: object) -> str:
     return (f"/compact Сохрани цель {wid or 'текущего WorkItem'}, принятые решения, изменённые файлы, "
             "результаты проверок, открытые блокеры и следующий безопасный шаг. Удали подробные логи, "
             "повторяющиеся исследования и промежуточные попытки.")
 
 
-def _clear_cmds(wid, next_task):
+def _clear_cmds(wid: object, next_task: str | None) -> str:
     nxt = f'\nai-ops do "{next_task}"' if next_task else '\nai-ops do "<следующая задача>"'
     return f"/clear {wid or 'task'}-completed{nxt}"
 
 
-def _new_session_cmds(repo_path, next_task):
+def _new_session_cmds(repo_path: str | None, next_task: str | None) -> str:
     nxt = next_task or "<следующая задача>"
     return (f"/exit\n# в терминале:\ncd {repo_path or '<путь/к/репозиторию>'}\nclaude\n"
             f'# затем:\nai-ops do "{nxt}"')
 
 
-def _handoff_note(repo_path, session_id):
+def _handoff_note(repo_path: str | None, session_id: object) -> tuple[str, str | None]:
     """ПРАВДА о сессионном handoff, а не заявление о нём. -> (текст, путь или None).
 
     ЗАМЕР 17.08.2026, живая сессия кита `88c802ae`: обе фразы про handoff в этом файле были
@@ -163,8 +166,10 @@ def _handoff_note(repo_path, session_id):
             "потеряется вместе с ней"), None
 
 
-def recommend(snapshot, policy=None, next_relation="new_independent_task",
-              next_task=None, at_safe_boundary=True, task_done=True, repo_path=None):
+def recommend(snapshot: Mapping[str, Any], policy: Mapping[str, Any] | None = None,
+              next_relation: str = "new_independent_task", next_task: str | None = None,
+              at_safe_boundary: bool = True, task_done: bool = True,
+              repo_path: str | None = None) -> dict[str, Any]:
     """4 исхода + defer. Приоритет: гигиена сессии/контекста > продолжение/новизна задачи.
     strong-advice: outcome + причина + ТОЧНАЯ команда; НЕ блокирует прогон движка."""
     p = policy or SESSION_ECONOMY_DEFAULTS
@@ -176,18 +181,18 @@ def recommend(snapshot, policy=None, next_relation="new_independent_task",
     ctx_txt = "н/д" if ctx is None else f"{ctx/1000:.0f}k [{snapshot.get('context_status')}]"
     spend_txt = ("н/д" if spent is None
                  else f"{_tok(spent)} из {_tok(p.get('session_token_budget'))} [{spend_state}]")
-    # Каждый исход несёт оба числа: рекомендация, показывающая только контекст, скрывала бы ровно
-    # тот случай, ради которого потолок сессии и появился (контекст после компакции нормальный).
+
+
     handoff_txt, handoff_path = _handoff_note(repo_path, snapshot.get("session_id"))
     base = {"kind": RECOMMENDATION_KIND, "schema_version": 1,
             "context_state": state, "context": ctx_txt,
             "spend_state": spend_state, "session_spend": spend_txt,
             "measurement": snapshot.get("context_source") or snapshot.get("context_status"),
-            # Состояние handoff несут ВСЕ исходы, а не только те, что советуют уйти: на `continue`
-            # оно тоже правда о сессии, и молчание о нём читалось бы как «всё записано».
+
+
             "handoff": handoff_txt, "handoff_path": handoff_path}
 
-    def out(outcome, reason, command=None):
+    def out(outcome: str, reason: str, command: str | None = None) -> dict[str, Any]:
         return dict(base, outcome=outcome, reason=reason, command=command)
 
     if not at_safe_boundary:
@@ -197,7 +202,7 @@ def recommend(snapshot, policy=None, next_relation="new_independent_task",
 
     same = next_relation in CONTINUE_RELATIONS
 
-    # слишком тяжёлая сессия -> новая сессия ВНЕ зависимости от новизны (гигиена важнее)
+
     if state == "new_session_recommended" or spend_state == "over_budget":
         why = (f"контекст {ctx_txt} превысил порог новой сессии" if state == "new_session_recommended"
                else f"сессия прочитала {spend_txt} — потолок расхода сессии исчерпан")
@@ -211,7 +216,7 @@ def recommend(snapshot, policy=None, next_relation="new_independent_task",
                    _new_session_cmds(repo_path, next_task))
 
     if same:
-        # продолжение того же WorkItem
+
         if not task_done and state in ("compact_recommended",):
             return out("compact",
                        f"тот же WorkItem не завершён, контекст {ctx_txt} уже дорогой, логическая "
@@ -221,7 +226,7 @@ def recommend(snapshot, policy=None, next_relation="new_independent_task",
                    f"следующий шаг — тот же WorkItem {wid or ''}, контекст {ctx_txt}; "
                    "собранные знания переиспользуются, повторное исследование не нужно.")
 
-    # новая независимая задача / новый продукт
+
     if not task_done:
         return out("continue",
                    "текущий WorkItem ещё не завершён — сначала закрыть его, потом переключаться.")
@@ -233,10 +238,12 @@ def recommend(snapshot, policy=None, next_relation="new_independent_task",
     return out("continue", "cross-task-сессии разрешены политикой (allow_cross_task_session=true).")
 
 
-def completion_ritual(snapshot, policy=None, *, workitem_id=None, pr=None, checks=None,
-                      next_relation="new_independent_task", next_task=None,
-                      at_safe_boundary=True, decisions_recorded=True,
-                      committed=True, repo_path=None):
+def completion_ritual(snapshot: Mapping[str, Any], policy: Mapping[str, Any] | None = None, *,
+                      workitem_id: str | None = None, pr: str | None = None,
+                      checks: object = None, next_relation: str = "new_independent_task",
+                      next_task: str | None = None, at_safe_boundary: bool = True,
+                      decisions_recorded: bool = True, committed: bool = True,
+                      repo_path: str | None = None) -> dict[str, Any]:
     """WP5: обязательный ритуал завершения WorkItem -> отчёт + usage + SessionRecommendation + NextCommand.
 
     ПАРАМЕТР `handoff_saved` УБРАН 17.08.2026, и это не переименование. Он имел значение по
@@ -274,7 +281,7 @@ def completion_ritual(snapshot, policy=None, *, workitem_id=None, pr=None, check
     }
 
 
-def check_recommendation(rec):
+def check_recommendation(rec: object) -> list[str]:
     """Валидация SessionRecommendation — СОБСТВЕННАЯ, а не заимствованная у ритуала.
 
     ПОВОД (найдено лентой A 19.08.2026 на чистой установке). `./ai-ops session` печатал в stderr
@@ -292,7 +299,7 @@ def check_recommendation(rec):
         return [f"SessionRecommendation должен быть словарём, получен {type(rec).__name__}"]
     if rec.get("kind") != RECOMMENDATION_KIND:
         return [f"kind должен быть {RECOMMENDATION_KIND}, получен {rec.get('kind')!r}"]
-    e = []
+    e: list[str] = []
     outcome = rec.get("outcome")
     if outcome not in OUTCOMES:
         e.append(f"недопустимый outcome: {outcome!r} (допустимы {', '.join(sorted(OUTCOMES))})")
@@ -300,17 +307,17 @@ def check_recommendation(rec):
         e.append(f"исход {outcome!r} без причины — совет, который нельзя ни принять, ни отвергнуть")
     if outcome in COMMANDED_OUTCOMES and not rec.get("command"):
         e.append(f"исход {outcome} обязан нести точную команду (NextCommand)")
-    # Оба числа — часть контракта: рекомендация, показывающая только контекст, скрывала бы ровно
-    # тот случай, ради которого потолок сессии и появился (контекст после компакции нормальный).
+
+
     for field in ("context_state", "spend_state"):
         if not str(rec.get(field) or "").strip():
             e.append(f"нет поля {field}: рекомендация обязана называть оба состояния, а не одно")
     return e
 
 
-def check_ritual(r):
+def check_ritual(r: object) -> list[str]:
     """Валидация ритуала: 4 допустимых исхода(+defer), рекомендация присутствует, команда есть кроме continue."""
-    e = []
+    e: list[str] = []
     if not isinstance(r, dict) or r.get("kind") != RITUAL_KIND:
         return [f"kind должен быть {RITUAL_KIND}"]
     rec = r.get("session_recommendation") or {}
@@ -321,7 +328,7 @@ def check_ritual(r):
     return e
 
 
-def check(r):
+def check(r: object) -> list[str]:
     """Единый шов модуля: артефакт проверяется тем, что проверяет ЕГО, а не соседа.
 
     Раньше `check` знал один артефакт из двух, и вызов на втором давал вечную ошибку о kind.
@@ -337,7 +344,7 @@ def check(r):
             f"(ожидается {RITUAL_KIND} или {RECOMMENDATION_KIND})"]
 
 
-def render_block(ritual):
+def render_block(ritual: Mapping[str, Any]) -> str:
     """Обязательный пользовательский блок (WP5)."""
     us, rec = ritual["usage_summary"], ritual["session_recommendation"]
     cost = us["estimated_cost"]
@@ -353,8 +360,8 @@ def render_block(ritual):
          f"Контекст сессии: {ctx_txt}, ходов: {us['turns']}",
          f"Расход сессии всего: {rec.get('session_spend', 'н/д')}",
          f"Что сохранено: {', '.join(saved) or '—'}",
-         # Состояние handoff названо ОТДЕЛЬНОЙ строкой, а не только галочкой в списке: галочку
-         # читают как формальность, а потеря контекста сессии — это потеря труда.
+
+
          f"Handoff сессии: {rec.get('handoff') or 'н/д'}",
          f"Рекомендация: {rec['outcome'].upper()} — {rec['reason']}"]
     if rec.get("command"):
@@ -365,9 +372,15 @@ def render_block(ritual):
     return "\n".join(L)
 
 
-def main(argv):
-    wid = ctx = nrel = nxt = pr = checks = None
-    args, it = [], iter(argv)
+def main(argv: Sequence[str]) -> int:
+    wid: str | None = None
+    ctx: int | None = None
+    nrel: str | None = None
+    nxt: str | None = None
+    pr: str | None = None
+    checks: str | None = None
+    args: list[str] = []
+    it = iter(argv)
     unsafe = "--unsafe" in argv
     for a in it:
         if a == "--workitem":
@@ -387,7 +400,7 @@ def main(argv):
     root = args[0] if args else "."
     pol = load_policy(root)
     snap = session_telemetry.snapshot(root, workitem_id=wid, context_current=ctx)
-    # v3.17.0 WP2: если отношение не задано явно, но есть текст следующей задачи — классифицируем.
+
     if not nrel and nxt:
         try:
             from ai_ops_kit.engops import session_boundary
@@ -397,11 +410,11 @@ def main(argv):
     rit = completion_ritual(snap, pol, workitem_id=wid, pr=pr, checks=checks,
                             next_relation=nrel or "new_independent_task", next_task=nxt,
                             at_safe_boundary=not unsafe, repo_path=str(Path(root).resolve()))
-    # ПРОВЕРКА НА СОБСТВЕННОМ ПУТИ, а не только в тестах. Работа `session-ritual-validators-are-dead`
-    # объявила «check() зовётся на каждом produced-артефакте», и это была правда для тестов и
-    # неправда для команды: `./ai-ops session` идёт СЮДА (через установщик), и здесь ритуал печатался
-    # непроверенным. Ошибка — предупреждение, а не отказ: команда read-only, и владелец должен
-    # увидеть проблему, а не потерять ответ.
+
+
+
+
+
     for err in check(rit) + check_recommendation(rit.get("session_recommendation")):
         print(f"session-check: {err}", file=sys.stderr)
     print(json.dumps(rit, ensure_ascii=False, indent=2) if "--json" in argv else render_block(rit))

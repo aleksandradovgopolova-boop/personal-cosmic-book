@@ -26,7 +26,7 @@ on:
     branches: [main]
   workflow_dispatch: {}
 permissions:
-  contents: write   # на push в main коммитит обновлённый docs/feature-catalog.md; на PR не пишет
+  contents: read   # по умолчанию только чтение; запись — у джобы, которой она нужна
 concurrency:
   # Отменять УСТАРЕВШИЕ прогоны — но ТОЛЬКО для PR (новый пуш в тот же PR гасит прежний).
   # На push в main / schedule / release / record отмена НЕ применяется: там каждый прогон
@@ -36,29 +36,12 @@ concurrency:
 
 jobs:
   feature-catalog:
+    permissions:
+      contents: write   # на push в main коммитит обновлённый docs/feature-catalog.md; на PR не пишет
     runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: {fetch-depth: 0}   # нужна история для git diff и коммита обновления на push
-      # Python и pyyaml ставим только на раннерах GitHub (на своём раннере — PEP 668, см. ai-ops-validate.yml).
-      - uses: actions/setup-python@v5
-        if: ${{ !vars.CI_RUNNER_LINUX }}
-        with: {python-version: "3.12"}
-      - run: pip install pyyaml
-        if: ${{ !vars.CI_RUNNER_LINUX }}
-      - name: Проверить python и pyyaml (свой раннер)
-        if: ${{ vars.CI_RUNNER_LINUX }}
-        run: |
-          python3 -c 'import sys, yaml; print("python", sys.version.split()[0], "· pyyaml", yaml.__version__)' \
-            || { echo "на раннере '${{ vars.CI_RUNNER_LINUX }}' нет python3 с pyyaml — поставьте их на машину раннера (кит ставить их в системный python не будет: PEP 668)"; exit 1; }
-      - name: Клонировать kit на пин = installed_version (.ai-ops.yaml)
-        run: |
-          SRC=$(python3 -c "import yaml;s=yaml.safe_load(open('.ai-ops.yaml'))['parent']['source'];print(s[4:] if s.startswith('git+') else s)")
-          VER=$(python3 -c "import yaml;print(yaml.safe_load(open('.ai-ops.yaml'))['parent']['installed_version'])")
-          echo "kit pin = v$VER (из .ai-ops.yaml, не protected)"
-          # Клон в $RUNNER_TEMP (не /tmp): $RUNNER_TEMP раннер чистит на каждую джобу — и у GitHub, и на своей машине.
-          git clone --depth 1 --branch "v$VER" "$SRC" "$RUNNER_TEMP/ai-ops-kit" \
-            || { echo "не удалось клонировать kit v$VER из $SRC — нет тега v$VER, нет доступа или каталог занят"; exit 1; }
       # РЕЕСТР ФИЧ ДОЧКИ. Каталог собирается из СОБСТВЕННОГО реестра дочки по ЕДИНОМУ пути
       # registry/features.yaml — тот же, что у контура охвата (ai-ops-feature-coverage.yml), чтобы каталог
       # и охват читали ОДИН реестр. Его нет — каталог собирать не из чего (honest skip, не ошибка).
@@ -75,6 +58,44 @@ jobs:
             echo "реестр фич дочки: $FOUND"
           fi
           echo "path=$FOUND" >> "$GITHUB_OUTPUT"
+      # Python и pyyaml ставим только на раннерах GitHub (на своём раннере — PEP 668, см. ai-ops-validate.yml).
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: ${{ !vars.CI_RUNNER_LINUX && steps.reg.outputs.path != '' }}
+        with: {python-version: "3.12"}
+      - run: pip install pyyaml
+        if: ${{ !vars.CI_RUNNER_LINUX && steps.reg.outputs.path != '' }}
+      - name: Проверить python и pyyaml (свой раннер)
+        if: ${{ vars.CI_RUNNER_LINUX && steps.reg.outputs.path != '' }}
+        run: |
+          python3 -c 'import sys, yaml; print("python", sys.version.split()[0], "· pyyaml", yaml.__version__)' \
+            || { echo "на раннере '${{ vars.CI_RUNNER_LINUX }}' нет python3 с pyyaml — поставьте их на машину раннера (кит ставить их в системный python не будет: PEP 668)"; exit 1; }
+      - name: Клонировать kit на пин = installed_version (.ai-ops.yaml)
+        if: steps.reg.outputs.path != ''
+        run: |
+          SRC=$(python3 -c "import yaml;s=yaml.safe_load(open('.ai-ops.yaml'))['parent']['source'];print(s[4:] if s.startswith('git+') else s)")
+          VER=$(python3 -c "import yaml;print(yaml.safe_load(open('.ai-ops.yaml'))['parent']['installed_version'])")
+          echo "kit pin = v$VER (из .ai-ops.yaml, не protected)"
+          # Клон в $RUNNER_TEMP (не /tmp): $RUNNER_TEMP раннер чистит на каждую джобу — и у GitHub, и на своей машине.
+          DEST="$RUNNER_TEMP/ai-ops-kit"
+          # Свой раннер живёт между прогонами: кит закреплённой версии храним в кэше
+          # раннера и копируем локально, а не качаем в каждом workflow. Замер ии-среды
+          # 02.12.2026: медленная сеть раннера — 11 МБ кита за 1–2 мин, × 5–6 проверок
+          # на каждый PR. Облачный раннер одноразовый — там клон как прежде.
+          # Кэш публикуется атомарно (rename): параллельные раннеры одной машины
+          # не видят полузаписанный каталог; проигравший гонку просто удаляет свой.
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            CACHE="${AI_OPS_KIT_CACHE:-$HOME/.cache/ai-ops-kit}/v$VER"
+            if [ ! -f "$CACHE/VERSION" ]; then
+              mkdir -p "$(dirname "$CACHE")"; TMP="$CACHE.tmp.$$"; rm -rf "$TMP"
+              git clone -q --depth 1 --branch "v$VER" "$SRC" "$TMP" \
+                && { python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "$TMP" "$CACHE" 2>/dev/null || rm -rf "$TMP"; }
+            fi
+            if [ "$(git -C "$CACHE" describe --tags --exact-match 2>/dev/null)" = "v$VER" ]; then
+              cp -R "$CACHE" "$DEST" && echo "kit v$VER — из кэша раннера ($CACHE)"
+            fi
+          fi
+          [ -d "$DEST" ] || git clone --depth 1 --branch "v$VER" "$SRC" "$DEST" \
+            || { echo "не удалось клонировать kit v$VER из $SRC — нет тега v$VER, нет доступа или каталог занят"; exit 1; }
       # ГЕНЕРАЦИЯ ИЗ КЛОНА. Зовём поставляемый рендер через обёртку из клона над реестром ДОЧКИ,
       # пишем в её собственный docs/feature-catalog.md, шапку подписываем командой перегенерации
       # самой дочки (workflow), а не devtools-обёрткой кита, которой у дочки нет.
@@ -99,7 +120,7 @@ jobs:
           fi
       - name: Приложить свежий каталог артефактом (история PR)
         if: github.event_name == 'pull_request' && steps.reg.outputs.path != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ai-ops-feature-catalog
           path: docs/feature-catalog.md

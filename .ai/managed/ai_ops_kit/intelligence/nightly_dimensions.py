@@ -28,10 +28,10 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-# ОСИ. Порядок фиксирован — по нему идёт round-robin ротация фокуса. `reviewers` — имена файлов в
-# `agents/quality/` (без `.md`); `checks` — заголовки проверок `run_checks` (nightly_collectors.CHECKS),
-# что относятся к оси. Пустой `checks` = у оси НЕТ детерминированного сигнала в этой среде -> честное
-# «не наблюдается здесь», полный обзор за AI-ревьюером (вне v0).
+
+
+
+
 DIMENSIONS = (
     {"key": "tests", "title": "тесты",
      "reviewers": ("test-engineer", "regression-analyst"), "checks": ()},
@@ -51,8 +51,8 @@ DIMENSIONS = (
      "checks": ("события", "поступление событий")},
 )
 
-# КУРСОР РОТАЦИИ — РЯДОМ С ОСТАЛЬНЫМ СОСТОЯНИЕМ ОБЗОРА (`last-confirmed.json`, `history.yaml`,
-# `feedback/`). Это состояние самого обзора, а не продуктовые данные: граница v0 цела.
+
+
 FOCUS_CURSOR_REL = ".ai/project/nightly-review/focus-cursor.json"
 
 
@@ -166,8 +166,8 @@ def format_dimensions(groups, *, focus: str | None = None) -> list[str]:
         elif g["status"] == "чисто":
             L.append("- проверено, расхождений не найдено.")
         elif g["has_signal_source"]:
-            # Проверка для оси есть, но в этом репозитории не отработала (нет артефакта / не
-            # поставлена) — это «не проверено», а не «ок». Называем, чем именно.
+
+
             why = "; ".join(u.get("detail", "") for u in g["unknown"]) or "проверить нечем"
             L.append(f"- не наблюдается здесь: {why}. Это не «ок» — это «не смотрели».")
         else:

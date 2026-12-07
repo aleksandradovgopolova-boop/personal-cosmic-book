@@ -19,12 +19,12 @@ from ai_ops_kit.cli.ai_ops_cli_explain import (  # noqa: F401 — фасад: и
 )
 
 
-# ── ai-ops inbox (#540): единая владельческая очередь «что ждёт моего решения» ────────────────────
-# Один список всего, что застряло на человеке: решения (компактная карточка что/варианты/рекомендация),
-# остановленные работы, работы, ждущие подтверждения, свежий ночной обзор и предупреждения о выпуске.
-# Команда ТОЛЬКО ЧИТАЕТ те же источники, что explain/health и каталог решений, и ничего не пишет и не
-# сверяет с записью — поэтому обработчик проб-свободен и живёт здесь. Пусто -> честное «ничего не
-# ждёт», а не выдуманный список; битый реестр идущих работ -> «не знаю, что ждёт» (не ложное «ничего»).
+
+
+
+
+
+
 
 
 def _inbox_decisions(child_root):
@@ -105,8 +105,8 @@ def _inbox_outcome_candidate(child_root):
     if not cand:
         return None
     rec, ins = result.get("recommendation") or {}, result.get("insight") or {}
-    # #987 (P0 №4): последний шаг петли — конкретное действие + «потому что <что произошло с
-    # продуктом>». Именно `action`/`because` показывает `next`; остальное — детали для inbox.
+
+
     na = result.get("next_action") or {}
     return {"wid": cand.get("id"), "what": cand.get("title"), "confidence": ins.get("confidence"),
             "action": na.get("action") or cand.get("title"), "because": na.get("because") or "",
@@ -316,7 +316,7 @@ def _inbox_render(queue, aud):
         lines.append("    " + h("черновик — станет работой по твоему решению (./ai-ops candidates accept)"))
     precedents = findings.get("precedents") or []
     if precedents:
-        # Урок = ПРЕЦЕДЕНТ: факт + В СКОЛЬКИХ случаях + контексты, БЕЗ утверждения причинности (#586).
+
         lines.append("")
         lines.append(h("• Уроки из прогонов (прецеденты, не правила):"))
         for p in precedents[:3]:
@@ -359,7 +359,7 @@ def _intent_inbox(task, child_root, signals, a):
         print(json.dumps(queue, ensure_ascii=False, indent=2, default=str))
     else:
         print(_inbox_render(queue, presenter.audience_from_config(root)))
-    # Код возврата — ГОТОВНОСТЬ ОТВЕТИТЬ, а не наличие пунктов: очередь собрана -> 0 (в т.ч. пустая);
-    # недостоверный реестр идущих работ (честно собрать не смогли) -> 1.
+
+
     return 0 if queue.get("registry_ok", True) else 1
 

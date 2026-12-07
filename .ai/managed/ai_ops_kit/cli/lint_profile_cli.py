@@ -31,7 +31,7 @@ def _stacks_ru(stacks) -> str:
     return ", ".join(names) or "—"
 
 
-# ── Запуск инструментов: процесс живёт здесь, в точке входа; argv, разбор и линия — в checks. ──
+
 def _run(argv, cwd: Path, timeout=TIMEOUT_S) -> tuple:
     """-> (код, вывод). Не запустился / не уложился — код 2 и причина."""
     try:

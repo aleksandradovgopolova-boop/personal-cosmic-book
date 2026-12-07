@@ -54,12 +54,12 @@ LINT_DIR = ".ai/project/lint"          # всё, что профиль пише�
 IDENTIFIERS_LATIN = "latin"
 IDENTIFIERS_ANY = "any"
 
-# Каталоги, которые не код продукта: поставка кита, зависимости, сборка.
+
 SKIP_DIRS = {".git", "node_modules", "dist", "build", ".next", "out", "coverage", "__pycache__",
              ".venv", "venv", "vendor", ".ai", ".claude", "storybook-static", "target"}
 
 
-# ── Настройка дочки. ──────────────────────────────────────────────────────────────────────────
+
 def identifiers_policy(child_root) -> dict:
     """`standard.identifiers` из `.ai-ops.yaml`: latin (умолчание) | any (явный отказ).
 
@@ -85,7 +85,7 @@ def identifiers_policy(child_root) -> dict:
                     f"(допустимо: {IDENTIFIERS_LATIN} | {IDENTIFIERS_ANY})"}
 
 
-# ── Объявление архитектуры -> каталоги зон и запреты. ─────────────────────────────────────────
+
 def zone_dirs(globs) -> list:
     """Глобы зоны -> корневые каталоги (часть пути до первого сегмента с `*?[{`).
 
@@ -152,7 +152,7 @@ def zone_exceptions(decl: dict) -> tuple:
     return files, pairs
 
 
-# ── Обход исходников. ─────────────────────────────────────────────────────────────────────────
+
 def source_files(root, rel_dir: str, exts) -> list:
     """Репо-относительные пути исходников с расширениями `exts` под `rel_dir` (без служебных)."""
     base = Path(root) / rel_dir
@@ -194,7 +194,7 @@ def fill(template: str, **values) -> str:
     return template
 
 
-# ── Сборка профиля целиком. ───────────────────────────────────────────────────────────────────
+
 def render(child_root, decl: dict | None) -> dict:
     """Профиль дочки: какие стеки найдены, какие файлы будут записаны, что пропущено и почему.
 
@@ -265,7 +265,7 @@ RUFF_STYLE_RULES = ("N",)
 _PY_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
 _MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-# расширение -> (язык ast-grep, виды узлов-имён). Для неизвестной грамматики правило не пишется.
+
 AST_GREP_LANGS = {
     "rs": ("rust", ("identifier", "type_identifier", "field_identifier")),
     "java": ("java", ("identifier",)),
@@ -282,7 +282,7 @@ AST_GREP_LANGS = {
 }
 
 
-# ── Python. ───────────────────────────────────────────────────────────────────────────────────
+
 def _ruff_base(root: Path):
     for name in ("ruff.toml", ".ruff.toml"):
         if (root / name).is_file():
@@ -368,7 +368,7 @@ def render_python(child_root, decl: dict, latin: bool) -> dict | None:
     return {"stack": "python", "files": files, "tools": tools, "notes": []}
 
 
-# ── Go. ───────────────────────────────────────────────────────────────────────────────────────
+
 def _go_module(root: Path):
     try:
         for line in (root / "go.mod").read_text(encoding="utf-8").splitlines():
@@ -410,7 +410,7 @@ def render_go(child_root, decl: dict, latin: bool) -> dict | None:
             "tools": [{"tool": "golangci-lint", "config": GOLANGCI_OUT, "rules": linters}]}
 
 
-# ── Прочие языки: ast-grep. ───────────────────────────────────────────────────────────────────
+
 def render_fallback(child_root, latin: bool) -> dict | None:
     if not latin:
         return None
@@ -430,7 +430,7 @@ def render_fallback(child_root, latin: bool) -> dict | None:
             "notes": [], "tools": [{"tool": "ast-grep", "config": ASTGREP_OUT}]}
 
 
-# ── Записанный профиль: что принуждать, когда он включён (#1183). ─────────────────────────────
+
 GO_LINTERS = ("asciicheck", "revive", "depguard")
 
 

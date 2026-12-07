@@ -24,6 +24,7 @@ ai_ops_kit/devtools/context_compile_cli.py.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 import yaml
@@ -33,10 +34,11 @@ PKG = next((_p for _p in Path(__file__).resolve().parents if (_p / "VERSION").is
 from ai_ops_kit.shared import _bootstrap  # noqa: E402
 from ai_ops_kit.shared import project_detector    # noqa: E402
 from ai_ops_kit.shared.gitio import git           # noqa: E402
+from ai_ops_kit.context import context_cost
 
 CONTEXT_BUDGET_DEFAULT = 120_000   # токенов; override через signals["context_budget"] или config
 
-# workflow -> категории правил (rules/<category>). core — всегда.
+
 WORKFLOW_RULES = {
     "QUICK": ["core", "engineering"],
     "ENGINEERING": ["core", "engineering", "quality", "thinking"],
@@ -50,7 +52,7 @@ WORKFLOW_RULES = {
     "DECISION": ["core", "thinking"],
     "ADOPTION": ["core", "product"],
 }
-# трек -> дополнительные категории правил
+
 TRACK_RULES = {
     "VISUAL": ["design"], "ANALYTICS": ["product"], "SECURITY": ["quality"],
     "DOCUMENTATION": ["documentation"], "EVENTS": ["engineering"], "AI": ["ai"], "RELEASE": ["engineering"],
@@ -96,8 +98,7 @@ def _gate_roles(gate_ids):
 
 
 def _est_tokens(text):
-    # грубая, детерминированная оценка: ~4 символа на токен
-    return (len(text) + 3) // 4
+    return context_cost.estimate_tokens(text)
 
 
 def _file_tokens(rel):
@@ -120,6 +121,7 @@ def compile_bundle(signals, child_root, plan=None, context_budget=None, build_pl
     """
     child_root = Path(child_root)
     signals = dict(signals or {})
+    policy = context_cost.load_policy(child_root)
     if plan is None:
         if build_plan is None:
             raise ValueError(
@@ -137,7 +139,7 @@ def compile_bundle(signals, child_root, plan=None, context_budget=None, build_pl
     agent_idx = _agent_index()
     wf = _workflow_def(base_wf)
 
-    # --- agents: владельцы/ревьюеры стадий + responsible_role гейтов, только реальные из registry ---
+
     role_ids, why_agent = set(), {}
     for st in wf.get("stages", []) or []:
         for key in ("owner", "writer"):
@@ -147,45 +149,46 @@ def compile_bundle(signals, child_root, plan=None, context_budget=None, build_pl
     for r in _gate_roles(gate_ids):
         role_ids.add(r); why_agent.setdefault(r, "responsible_role гейта RunPlan")
     included_agents = sorted(r for r in role_ids if r in agent_idx)
-    # роли, которых нет в registry как агентов (напр. final-verifier) — честно отметим в допущениях
+
     unknown_roles = sorted(r for r in role_ids if r not in agent_idx)
 
-    # --- skills: uses_skills по стадиям ---
+
     skills = set()
     for st in wf.get("stages", []) or []:
         for sk in st.get("uses_skills", []) or []:
             skills.add(sk)
     included_skills = sorted(skills)
 
-    # --- rules: категории по workflow + трекам, core всегда ---
+
     rule_cats = set(WORKFLOW_RULES.get(base_wf, ["core"]))
     for tr in tracks:
         rule_cats |= set(TRACK_RULES.get(tr, []))
     rule_cats.add("core")
     included_rules = sorted(c for c in rule_cats if (PKG / "rules" / c).is_dir())
 
-    # --- repository_context: RepositoryProfile (единая точка: кеш .ai/repository-profile.yaml,
-    #     перечитывается сам, если манифесты изменились) ---
-    # write=False принципиально: компиляция контекста — ЧТЕНИЕ, она не автор профиля. Через
-    # compile_bundle проходит `preview` (build_preview), а preview обязан не трогать репозиторий;
-    # с write=True `preview onboard` пере-создавал .ai/repository-profile.yaml — то есть выполнял
-    # действие, которое только показывал. Автор профиля — `onboard`, он и пишет файл.
-    # Свежесть данных не страдает: протухший кеш load_or_detect не отдаёт в любом случае.
+
+
+
+
+
+
+
     profile = project_detector.load_or_detect(child_root, write=False)
     repo_ctx = [f"{s['language']} ({', '.join(s.get('frameworks') or []) or 'no-fw'})"
                 for s in profile.get("stacks", [])]
     files = sorted({src for s in profile.get("stacks", []) for src in (s.get("evidence_source") or [])})
 
-    # --- specifications: артефакты в features/<wid> И в .ai/runplan/<wid> (v2.108 finding аудита:
-    #     authoring пишет часть артефактов в .ai/runplan/<wid> — раньше их не находили) ---
+
+
     specs = []
     for base in (child_root / "features" / wid, child_root / ".ai" / "runplan" / wid):
         if base.is_dir():
             for name in ("requirements.md", "requirements.yaml", "plan.md", "plan.yaml", "spec.md"):
-                if (base / name).is_file():
-                    specs.append(str((base / name).relative_to(child_root)))
-    # --- decisions: relevance-фильтр (v2.108 finding аудита: раньше включались ВСЕ разом). Берём те,
-    #     чей текст пересекается с affected_areas/ключевыми словами задачи; иначе — 3 самых свежих ---
+                rel = (base / name).relative_to(child_root).as_posix()
+                if not context_cost.forbidden(policy, rel, child_root) and (base / name).is_file():
+                    specs.append(rel)
+
+
     decisions = []
     dec_dir = child_root / ".ai" / "project" / "decisions"
     if dec_dir.is_dir():
@@ -194,13 +197,17 @@ def compile_bundle(signals, child_root, plan=None, context_budget=None, build_pl
         kws |= {w.lower() for w in re.findall(r"\w{4,}", signals.get("task_text", ""))}
         relevant = []
         for p in all_dec:
+            if context_cost.forbidden(policy, p.relative_to(child_root).as_posix(), child_root):
+                continue
             txt = p.read_text(encoding="utf-8", errors="ignore").lower()
             if any(k in txt for k in kws):
                 relevant.append(p)
-        chosen = relevant or all_dec[-3:]     # релевантные; иначе 3 самых свежих (не все разом)
+        allowed = [p for p in all_dec if not context_cost.forbidden(
+            policy, p.relative_to(child_root).as_posix(), child_root)]
+        chosen = relevant or allowed[-3:]     # релевантные; иначе 3 самых свежих (не все разом)
         decisions = [str(p.relative_to(child_root)) for p in chosen]
 
-    # --- excluded (с причиной): агенты не из RunPlan, правила и skills не по задаче ---
+
     all_rule_cats = sorted(p.name for p in (PKG / "rules").iterdir() if p.is_dir()) if (PKG / "rules").is_dir() else []
     excluded = []
     for aid in sorted(agent_idx):
@@ -210,14 +217,18 @@ def compile_bundle(signals, child_root, plan=None, context_budget=None, build_pl
         if c not in included_rules:
             excluded.append({"source": f"rules/{c}", "reason": "категория правил не применима к workflow/трекам задачи"})
 
-    # --- токены: агенты + правила (то, что реально попадёт в контекст) ---
+
     tok = 0
     tok += _est_tokens(signals.get("task_text", ""))
     for aid in included_agents:
-        tok += _file_tokens(agent_idx[aid].get("file", ""))
+        rel = agent_idx[aid].get("file", "")
+        if not context_cost.forbidden(policy, rel):
+            tok += _file_tokens(rel)
     for c in included_rules:
         for p in sorted((PKG / "rules" / c).glob("*.md")):
-            tok += _file_tokens(str(p.relative_to(PKG)))
+            rel = p.relative_to(PKG).as_posix()
+            if not context_cost.forbidden(policy, rel):
+                tok += _file_tokens(rel)
     for rel in specs:
         tok += _est_tokens((child_root / rel).read_text(encoding="utf-8", errors="ignore")) if (child_root / rel).is_file() else 0
 
@@ -291,13 +302,13 @@ def _warn_if_bundle_malformed(bundle):
 
 
 def _git_head(root):
-    # Единый вход к git с таймаутом (см. shared/gitio): зависший git не вешает компиляцию контекста.
+
     rc, out, _ = git(root, "rev-parse", "HEAD")
     return out if rc == 0 else None
 
 
-# Контекстные окна моделей (токены). Читаются из registry/models.yaml (SoT), не хардкод.
-# Бюджет payload режем по МЕНЬШЕМУ из заданного и окна модели.
+
+
 def _load_model_context() -> dict:
     """Загрузить окна контекста из registry/models.yaml. Только модели с context_window.value."""
     models_path = PKG / "registry" / "models.yaml"
@@ -325,25 +336,40 @@ def _sha(text):
 
 
 def build_payload(signals, child_root, plan=None, bundle=None, context_budget=None, model=None,
-                  build_plan=None):
+                  build_plan=None, relevance=None):
     """v2.108 Operational Context: собрать РЕАЛЬНЫЙ compiled payload для prompt модели из ContextBundle
     (содержимое правил/решений/спек/repo+project context), с бюджетом (output/tool-loop reserve + окно
     модели) и манифестом (source, hash, revision, tokens, reason). Превышение НЕ обрезает молча —
     вытесненное фиксируется в excluded_for_budget. -> dict с text (для инъекции) + манифест."""
+    started = time.perf_counter()
     child_root = Path(child_root)
     signals = dict(signals or {})
+    policy = context_cost.load_policy(child_root)
     if bundle is None:
         bundle = compile_bundle(signals, child_root, plan=plan, context_budget=context_budget,
                                 build_plan=build_plan)
-    budget = context_budget or bundle.get("context_budget") or CONTEXT_BUDGET_DEFAULT
+    budget = context_budget or policy["run_tokens"] or bundle.get("context_budget") or CONTEXT_BUDGET_DEFAULT
     if model and model in MODEL_CONTEXT:
         budget = min(budget, MODEL_CONTEXT[model])
     payload_budget = int(budget * (1 - _OUTPUT_RESERVE_FRAC - _TOOLLOOP_RESERVE_FRAC))
     rev = bundle.get("revision")
 
-    # источники в порядке приоритета: (kind, source_id, loader) -> текст
+
     inc = bundle.get("included", {})
     candidates = []
+    excluded_for_policy = []
+
+    def allowed(source, root=None):
+        if context_cost.forbidden(policy, source, root):
+            excluded_for_policy.append({"source": source, "reason": "context.forbidden"})
+            return False
+        return True
+
+
+    for rel in policy["required"]:
+        p = child_root / rel
+        if allowed(rel, child_root) and p.is_file():
+            candidates.append(("required", rel, p.read_text(encoding="utf-8"), "context.required"))
     task_text = signals.get("task_text", "")
     if task_text:
         candidates.append(("project_context", "task", task_text, "текст задачи"))
@@ -352,27 +378,29 @@ def build_payload(signals, child_root, plan=None, bundle=None, context_budget=No
                            "Стек: " + "; ".join(inc["repository_context"]), "профиль репозитория"))
     for rel in inc.get("specifications", []):
         p = child_root / rel
-        if p.is_file():
+        if allowed(rel, child_root) and p.is_file():
             candidates.append(("specification", rel, p.read_text(encoding="utf-8", errors="ignore"),
                                "спецификация задачи"))
     for rel in inc.get("decisions", []):
         p = child_root / rel
-        if p.is_file():
+        if allowed(rel, child_root) and p.is_file():
             candidates.append(("decision", rel, p.read_text(encoding="utf-8", errors="ignore"),
                                "архитектурное решение"))
     for cat in inc.get("rules", []):
         for p in sorted((PKG / "rules" / cat).glob("*.md")):
+            if not allowed(p.relative_to(PKG).as_posix()):
+                continue
             candidates.append(("rule", str(p.relative_to(PKG)),
                                p.read_text(encoding="utf-8", errors="ignore"),
                                f"правило категории {cat} (из RunPlan)"))
     if inc.get("skills"):
         candidates.append(("skills", "skills", "Нужные skills: " + ", ".join(inc["skills"]),
                            "релевантные skills (по стадиям)"))
-    # #613 Storybook-навигация: при UI-изменении даём агенту каталог дизайн-системы дочки (и stories,
-    # связанные с затронутыми файлами), чтобы он ПЕРЕИСПОЛЬЗОВАЛ существующие компоненты/варианты/a11y,
-    # а не изобретал заново. Живой потребитель storybook_query (был built-not-wired). Guarded и дёшев:
-    # None, если у дочки нет Storybook — на не-UI дочке не шумим.
-    if signals.get("ui_changed"):
+
+
+
+
+    if signals.get("ui_changed") and not policy["forbidden"]:
         try:
             from ai_ops_kit.ui import storybook_query as _sbq
             _nav = _sbq.navigation_context(child_root, changed_files=signals.get("changed_files"))
@@ -382,27 +410,56 @@ def build_payload(signals, child_root, plan=None, bundle=None, context_budget=No
         except Exception:  # noqa: BLE001,S110 — навигация это КОНТЕКСТ, не гейт: её сбой не должен ронять сборку контекста
             pass
 
+    for rel in policy["optional"]:
+        p = child_root / rel
+        if allowed(rel, child_root) and p.is_file():
+            candidates.append(("optional", rel, p.read_text(encoding="utf-8"), "context.optional"))
+
+    prefix = ("=== СОБРАННЫЙ КОНТЕКСТ (Context Compiler) ===\n"
+              "Ниже — контекст, отобранный из RunPlan и декларации .ai-ops.yaml. "
+              "Релевантность без отдельной разметки не измерена.\n\n")
     included_items, excluded_for_budget, parts, used = [], [], [], 0
+    seen = set()
     for kind, source, text, reason in candidates:
+        if source in seen or not allowed(source):
+            continue
+        seen.add(source)
         capped = text
         tok = _est_tokens(capped)
-        if tok > _PER_FILE_TOKEN_CAP:                 # обрезаем ОДИН источник до кэпа (честно помечаем)
-            capped = capped[: _PER_FILE_TOKEN_CAP * 4] + "\n…[обрезано до кэпа]"
+        if tok > _PER_FILE_TOKEN_CAP and kind != "required":
+            suffix = "\n…[обрезано до кэпа]"
+            low, high = 0, len(text)
+            while low < high:
+                mid = (low + high + 1) // 2
+                if _est_tokens(text[:mid] + suffix) <= _PER_FILE_TOKEN_CAP:
+                    low = mid
+                else:
+                    high = mid - 1
+            capped = text[:low] + suffix
             tok = _est_tokens(capped)
-        if used + tok > payload_budget and kind not in ("project_context",):
+        part = f"=== [{kind}] {source} (причина: {reason}) ===\n{capped}"
+        if _est_tokens(prefix + "\n\n".join([*parts, part])) > payload_budget and kind != "project_context":
             excluded_for_budget.append({"source": source, "kind": kind, "tokens": tok,
                                         "reason": "вытеснено бюджетом payload"})
             continue
         used += tok
         included_items.append({"source": source, "kind": kind, "hash": _sha(text),
-                               "revision": rev, "tokens": tok, "reason": reason})
-        parts.append(f"=== [{kind}] {source} (причина: {reason}) ===\n{capped}")
+                               "revision": rev, "tokens": tok, "reason": reason,
+                               "truncated": capped != text})
+        parts.append(part)
 
-    text = ("=== СОБРАННЫЙ КОНТЕКСТ (Context Compiler) ===\n"
-            "Ниже — только релевантный этому WorkItem контекст (правила/решения/спеки/стек), "
-            "отобранный из RunPlan и урезанный по бюджету. Учитывай его при работе.\n\n"
-            + "\n\n".join(parts)) if parts else ""
+    text = (prefix + "\n\n".join(parts)) if parts else ""
 
+
+
+    total = _est_tokens(text)
+    missing_required = sorted(set(policy["required"]) - {i["source"] for i in included_items})
+    resource_errors = ([f"required отсутствует в payload: {p}" for p in missing_required]
+                       + ([f"payload превышает бюджет: {total}/{payload_budget}"] if total > payload_budget else []))
+    metrics = context_cost.relevance_metrics(
+        included_items, relevance if relevance is not None else signals.get("context_relevance"))
+    metrics["time_to_context_ms"] = round((time.perf_counter() - started) * 1000, 3)
+    metrics["timing_scope"] = "build_payload (включая compile_bundle, если bundle не передан)"
     return {
         "schema_version": 1, "kind": "ContextPayload", "workitem_id": bundle.get("workitem_id"),
         "revision": rev, "model": model,
@@ -410,7 +467,13 @@ def build_payload(signals, child_root, plan=None, bundle=None, context_budget=No
         "output_reserve": int(budget * _OUTPUT_RESERVE_FRAC),
         "tool_loop_reserve": int(budget * _TOOLLOOP_RESERVE_FRAC),
         "payload_tokens": used,
+        "compiled_text_tokens_estimate": total,
+        "resource_check": {"ok": not resource_errors, "errors": resource_errors,
+                           "missing_required": missing_required, "within_budget": total <= payload_budget},
+        "source_policy": policy,
+        "metrics": metrics,
         "included_items": included_items,
+        "excluded_for_policy": excluded_for_policy,
         "excluded_for_budget": excluded_for_budget,
         "text": text,
     }

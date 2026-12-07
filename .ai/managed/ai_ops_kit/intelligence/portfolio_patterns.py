@@ -39,9 +39,9 @@ from __future__ import annotations
 import hashlib
 import re
 
-# Приоритет идентифицирующих полей наблюдения для вывода ключа. Готовый анонимный id (если появится) —
-# первым и без хэширования (он УЖЕ обезличен). Дальше — по убыванию стабильности/уникальности.
-# `commit` НАМЕРЕННО не в списке: это HEAD, он меняется от коммита к коммиту — ключ скакал бы.
+
+
+
 _KEY_FIELDS = ("anon_id", "path", "name")
 _BASIS_LABEL = {
     "anon-id": "готовый анонимный id (ограничение снято)",
@@ -50,7 +50,7 @@ _BASIS_LABEL = {
     "none": "идентифицирующего поля нет — общий обезличенный ключ",
 }
 
-# Форма обезличенного ключа. Ровно как у child_registry.project_anon_id: `proj-` + 16 hex.
+
 _ANON_KEY_RE = re.compile(r"^proj-[0-9a-f]{16}$")
 _UNKNOWN_KEY = "proj-" + hashlib.sha256(b"ai-ops:portfolio:no-identifier").hexdigest()[:16]
 
@@ -76,14 +76,14 @@ def anon_key(obs: dict) -> tuple[str, str]:
         if not val:
             continue
         if field == "anon_id":
-            # Уже обезличен вызывающим/дочкой. Доверяем форме только если она наша; иначе всё равно
-            # хэшируем — чужой «id» может оказаться сырым идентификатором.
+
+
             return (val, "anon-id") if _ANON_KEY_RE.match(val) else (_hash_key(val), "anon-id")
         return _hash_key(val), field
     return _UNKNOWN_KEY, "none"
 
 
-# Человекочитаемые имена классов — переиспользуем у precedent_ledger, чтобы не завести второй словарь.
+
 def _class_label(cls: str) -> str:
     from ai_ops_kit.intelligence import precedent_ledger
     return precedent_ledger._PATTERN_LABEL_RU.get(cls, cls)
@@ -140,8 +140,8 @@ def portfolio_patterns(kit_root) -> dict:
         key, basis = anon_key(obs)
         basis_counts[basis] = basis_counts.get(basis, 0) + 1
         all_children.add(key)
-        # НОРМАЛИЗАЦИЯ У ИСТОЧНИКА: класс вне enum (мог нести идентификацию) → обобщённый fallback.
-        # Так свободный текст дочки не может всплыть в портфельный вид ни классом, ни его меткой.
+
+
         raw_cls = _text(obs.get("observation_class"))
         cls = raw_cls if raw_cls in allowed else _FALLBACK_CLASS
         groups.setdefault(cls, []).append(key)
@@ -161,7 +161,7 @@ def portfolio_patterns(kit_root) -> dict:
             "confidence": conf,
             "frequency_label": precedent_ledger.FREQUENCY_LABEL_RU[conf],
         })
-    # Самое частое сверху (по числу случаев), затем по классу — детерминированно, БЕЗ вывода «важнее».
+
     patterns.sort(key=lambda p: (-p["case_count"], p["observation_class"]))
 
     if not observations:
@@ -181,14 +181,14 @@ def portfolio_patterns(kit_root) -> dict:
     }
 
 
-# ── СТОРОЖ ГРАНИЦЫ ОБЕЗЛИЧИВАНИЯ (зубы DoD) ────────────────────────────────────────────────────────
 
-# Ключи-поля, которых в портфельной записи быть НЕ ДОЛЖНО: они несут идентификацию/содержание.
+
+
 _FORBIDDEN_KEYS = frozenset({
     "path", "child_path", "commit", "sha", "name", "child_name", "child",
     "statement", "evidence", "output", "stdout", "stderr", "command", "quote",
 })
-# Голый git-sha: hex-токен длиной 7..40. Каноничный HEAD дочки — 12 hex, короткий — 7+.
+
 _SHA_RE = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{7,40}(?![0-9a-zA-Z])")
 
 
@@ -197,7 +197,7 @@ def _looks_like_path(s: str) -> bool:
     s = s.strip()
     if re.match(r"^[A-Za-z]:\\", s):                       # C:\...
         return True
-    # корень (^ или пробел) + опц. ~/. + сегмент(ы) через /: ловит /Users/x, /tmp, ~/kit, ./a/b
+
     return bool(re.search(r"(?:^|\s)(?:~|\.{1,2})?/[\w.\-]+(?:/[\w.\-]+)*", s))
 
 
@@ -247,13 +247,13 @@ def check_anonymized(view_or_patterns) -> list[str]:
         if not isinstance(rec, dict):
             out.append(f"{where}: запись не объект")
             continue
-        # 2a. Позитивная проверка ключей дочек — до общего скана (сырое имя иначе проскочит).
+
         for j, key in enumerate(rec.get("children") or []):
             if not (isinstance(key, str) and _ANON_KEY_RE.match(key.strip())):
                 out.append(f"{where}.children[{j}]: не обезличенный ключ ({str(key)[:40]!r}) — "
                            "имя/путь/идентификатор дочки не должен попадать в портфель")
-        # 2b. Позитивная проверка класса и метки: только из конечного НЕидентифицирующего набора.
-        # Голый низкоэнтропийный токен (имя/хост/почта) в классе форму-детекторы не ловят — ловим тут.
+
+
         oc = rec.get("observation_class")
         if oc is not None and oc not in allowed_cls:
             out.append(f"{where}.observation_class: класс вне допустимого набора ({str(oc)[:40]!r}) — "
@@ -261,10 +261,10 @@ def check_anonymized(view_or_patterns) -> list[str]:
         cl = rec.get("class_label")
         if cl is not None and cl not in allowed_lbl:
             out.append(f"{where}.class_label: метка вне допустимого набора ({str(cl)[:40]!r})")
-        # 1 + 3. Структурные имена и форма значений — по всей записи.
+
         _scan_value(where, rec, out)
-    # Скан полей верхнего уровня вида (не patterns — их проверили пореестрово выше): docstring обещает
-    # покрытие всего вида, а не только записей.
+
+
     if is_view:
         top = {k: v for k, v in view_or_patterns.items() if k != "patterns"}
         _scan_value("view", top, out)

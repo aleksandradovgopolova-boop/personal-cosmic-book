@@ -34,12 +34,13 @@ import yaml
 from ai_ops_kit.shared import _bootstrap  # noqa: E402
 from ai_ops_kit.shared import project_detector       # noqa: E402
 from ai_ops_kit.gates import verification_tiers     # noqa: E402  v3.26.0
-# профиль стиля дочки (#1183): линия и её сравнение — в checks (слой ниже gates, импорт вниз разрешён)
+from ai_ops_kit.shared import lifecycle_store as receipts
+
 from ai_ops_kit.checks import lint_baseline, lint_profile
-# текст находки «стиль кода никто не держит» — в слое речи (ui ниже gates, импорт вниз разрешён)
+
 from ai_ops_kit.ui.presenter_report_formatters import CODE_STYLE_POLICIES, code_style_unguarded
 
-# проверка -> (флаг required_evidence, ключ в evidence_schema гейта)
+
 CHECK_MAP = {
     "build":     ("build_passed",     "build"),
     "lint":      ("lint_passed",      "lint"),
@@ -79,12 +80,13 @@ def _docs_only_result(revision, impact_status, verification_info):
     доказательство, и подменять его освобождением значило бы прятать факт за отговоркой."""
     return {
         "schema_version": 1, "kind": "evidence-collection",
-        "revision": revision, "checks": {},
+        "revision": revision, "checks": {check: {"status": "skip", "execution_status": "SKIP",
+                                                   "reason": impact_status} for check in CHECK_ORDER},
         "schema_evidence": {},
         "gate_evidence": {"implementation_verification": {
             "status": "pass",
-            # веха 4.2 (#588): коллектор — детерминированный путь (реальные exit-коды),
-            # честно помечаем источник как deterministic.
+
+
             "source": "deterministic",
             "provided": ["skip_verification", "tested_revision"],
             "evidence": [f"skip_reason:{impact_status}", f"revision:{revision}"],
@@ -150,8 +152,8 @@ def _broker_run(broker, policy):
     def run(argv, cwd):
         exe = Path(argv[0])
         if exe.parent.name == ".bin" and exe.parent.parent.name == "node_modules":
-            # локальный бинарь node — через `npx --offline` (бинарь уже стоит, сеть не нужна): так
-            # команду пропускает и allowlist песочницы, где путь к node_modules/.bin не значится
+
+
             argv = ["npx", "--offline", exe.name, *argv[1:]]
         elif shutil.which(exe.name) == str(exe):
             argv = [exe.name, *argv[1:]]         # найден в PATH — зовём по имени, как команды профиля
@@ -222,7 +224,41 @@ def _add_warnings(iv: dict, extra: list) -> None:
         iv["warnings"] = list(iv.get("warnings") or []) + extra
 
 
-def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_intent=None):
+def _execute_with_receipt(root, policy, broker, check, cmd, profile, context):
+    action = {"op": "shell", "command": cmd}
+
+    decision = policy.decide(action) if hasattr(policy, "decide") else {"allow": False}
+    if not decision.get("allow"):
+        return broker.execute(action, root, policy), {"status": "BLOCKED", "reused": False,
+                                                     "reason": "текущая политика не разрешает reuse"}
+    captured = {}
+    def execute():
+        captured.update(broker.execute(action, root, policy))
+        return {"status": ("BLOCKED" if not captured.get("allowed") else
+                           "PASS" if captured.get("ok") else "FAIL"),
+                "exit_code": captured.get("exit_code")}
+    receipt = receipts.run(root, check, cmd, execute, context or (lambda: {"complete": False}),
+                           extra={"profile": profile})
+    ev = captured if not receipt["reused"] else {
+        "allowed": True, "ok": True, "exit_code": 0, "output_tail": ""}
+    if receipt["status"] != "PASS":
+        ev = {**ev, "ok": False}
+    return ev, receipt
+
+
+def _verification_commands(profile, root, changed_files, lifecycle_intent):
+    by_check = _commands_by_check(profile)
+    info = (verification_tiers.select_tests(changed_files, str(root),
+                lifecycle_intent=lifecycle_intent, profile=profile) if (changed_files or
+                lifecycle_intent in ("merge_candidate", "release_candidate", "merge", "release") or
+                (profile.get("required_checks") or {}).get(lifecycle_intent)) else None)
+    if info and info["tier"] != "full" and info.get("targeted_command"):
+        by_check["test"] = [("targeted", info["targeted_command"])]
+    return info, by_check
+
+
+def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_intent=None,
+            verification_context=None):
     """Прогнать команды профиля через Tool Broker и собрать evidence для implementation_verification.
 
     v3.27.3 WP4: Если changed_files задан, используется verification_tiers для определения
@@ -236,43 +272,38 @@ def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_in
     """
     if broker is None:
         raise TypeError("collect() requires broker parameter (tool_broker module)")
+    verification_tiers.decide_tier([], lifecycle_intent=lifecycle_intent)  # unknown intent: до запуска процессов
     root = Path(root)
-    by_check = _commands_by_check(profile)
+    if (verification_context is None and root.resolve() == Path(__file__).resolve().parents[2]
+            and (root / "installer/ai_ops.py").is_file()):
+        verification_context = lambda: receipts.python_context(root)
+    verification_info, by_check = _verification_commands(profile, root, changed_files, lifecycle_intent)
+    required_checks = (profile.get("required_checks") or {}).get(lifecycle_intent, [])
     revision = broker._revision(root)
     checks_report, schema_evidence, provided, blockers = {}, {}, [], []
     not_applicable, tests_absent = [], False   # v2.61: инструмент отсутствует в подтверждённом стеке
 
-    # v3.27.3 WP4: Progressive Verification — определяем verification tier и targeted command
-    verification_info = None
-    if changed_files:
-        verification_info = verification_tiers.select_tests(changed_files, str(root), lifecycle_intent=lifecycle_intent, profile=profile)
-        tier = verification_info.get("tier", "affected")
-        impact_status = verification_info.get("impact_status")
-        targeted_cmd = verification_info.get("targeted_command")
-
-        # v3.27.3 WP4: skip tier — docs-only, не запускаем product build/test
-        if tier == "skip":
-            return _docs_only_result(revision, impact_status, verification_info)
-
-        # Если tier=full или нет targeted command — используем обычные команды из профиля
-        # Если tier=affected/module и есть targeted command — заменяем test-команду
-        if tier != "full" and targeted_cmd:
-            # Заменяем test-команды на targeted
-            by_check["test"] = [("targeted", targeted_cmd)]
+    if verification_info and verification_info["tier"] == "skip":
+        return _docs_only_result(revision, verification_info["impact_status"], verification_info)
 
     for check in CHECK_ORDER:
         flag, schema_key = CHECK_MAP[check]
         cmds = by_check[check]
         if not cmds:
             checks_report[check] = {"status": "not_run",
+                                    "execution_status": "BLOCKED" if check in required_checks else "NOT_RUN",
                                     "reason": "команда не определена в профиле (undetermined)"}
+            if check in required_checks:
+                blockers.append(f"{check}: обязательная проверка стадии не настроена")
+                continue
             not_applicable.append(flag)         # нечем проверять -> не применимо к этому стеку
             if check == "test":
                 tests_absent = True
             continue
         runs, all_ok, any_denied = [], True, False
         for lang, cmd in cmds:
-            ev = broker.execute({"op": "shell", "command": cmd}, root, policy)
+            ev, receipt = _execute_with_receipt(root, policy, broker, check, cmd, profile,
+                                                verification_context)
             if not ev["allowed"]:
                 any_denied = True; all_ok = False
                 runs.append({"language": lang, "command": cmd, "denied": True, "reason": ev["reason"]})
@@ -281,6 +312,7 @@ def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_in
             all_ok = all_ok and ok
             runs.append({"language": lang, "command": cmd,
                          "exit_code": ev.get("exit_code"), "ok": ok,
+                         "receipt": receipt,
                          "output_tail": ev.get("output_tail", "")})
         # honest: pytest exit 5 = «нет собранных тестов» — НЕ проваленный тест. Считаем ПО-РУНОВО
         # (finding adversarial-review: прежний all(...) ломался в полиглот-репо, где рядом с
@@ -313,7 +345,7 @@ def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_in
 
         status = "pass" if all_ok else "fail"
         checks_report[check] = {"status": status, "runs": runs}
-        # структурный evidence по evidence_schema гейта (первый стек репрезентативен)
+
         first = runs[0]
         schema_evidence[schema_key] = {"command": first.get("command"),
                                        "exit_code": first.get("exit_code"),
@@ -324,27 +356,27 @@ def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_in
             reason = "отклонено policy" if any_denied else "команда завершилась с ненулевым кодом"
             blockers.append(f"{check}: {reason}")
 
-    # стиль кода без линтера — находка владельцу, а не молчаливое освобождение (#1183); при
-    # `standard.lint: required` (или непонятом значении) — отказ без освобождения
+
+
     style, style_warnings = _code_style(profile, root, broker, policy, checks_report, provided,
                                         blockers, not_applicable)
     if revision:
         provided.append("tested_revision")
 
-    # статус гейта: fail, если хоть одна запущенная проверка провалилась; иначе pass
-    # (полнота required_evidence — на стороне gate_executor.evaluate_gate: чего нет в provided,
-    #  то не закрыто; коллектор не выдаёт не-запущенное за выполненное).
+
+
+
     gate_status = "fail" if blockers else "pass"
-    # evidence-вход гейта (schemas/gate-evidence.schema.json): ревизия идёт строкой в evidence,
-    # а факт «ревизия зафиксирована» — флагом tested_revision в provided (required_evidence).
+
+
     ev_strings = [f"{k}:exit={v.get('exit_code')}" for k, v in schema_evidence.items()]
     if revision:
         ev_strings.append(f"tested_revision:{revision}")
     gate_evidence = {
         "implementation_verification": {
             "status": gate_status,
-            # веха 4.2 (#588): источник этого evidence — детерминированный (exit-коды реальных
-            # build/lint/typecheck/test-команд), не AI-суждение.
+
+
             "source": "deterministic",
             "provided": provided,
             "evidence": ev_strings,
@@ -353,8 +385,8 @@ def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_in
     if blockers:
         gate_evidence["implementation_verification"]["blockers"] = blockers
     if style and not style["blocking"]:
-        # освобождение по lint_passed ОБЪЯСНЕНО последствием — общая строка «нет инструмента»
-        # его больше не называет (gate_executor, explained_exemptions)
+
+
         gate_evidence["implementation_verification"].update(
             warnings=[style["text"]], explained_exemptions=["lint_passed"])
     _add_warnings(gate_evidence["implementation_verification"], style_warnings)
@@ -374,5 +406,5 @@ def collect(profile, root, policy, changed_files=None, broker=None, lifecycle_in
     }
 
 
-# CLI-обёртка (argparse + построение broker + печать) вынесена в
-# ai_ops_kit/devtools/evidence_collect_cli.py — см. докстринг модуля (K1, F-03).
+
+

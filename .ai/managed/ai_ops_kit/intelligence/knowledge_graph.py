@@ -31,9 +31,9 @@ import yaml
 from ai_ops_kit.intelligence.knowledge_graph_util import _slug, _text
 from ai_ops_kit.shared import review_verdict
 
-# Пары (from_type, relation, to_type), которые вокабуляр (registry/entities.yaml) разрешает и
-# которыми пользуется сборщик. Не источник истины (им остаётся реестр) — но сборщик обязан выпускать
-# только валидные рёбра, иначе validate_knowledge_graph отвергнет граф целиком.
+
+
+
 CONTAINS_LADDER = ("goal", "initiative", "epic", "feature", "story")
 
 
@@ -54,8 +54,8 @@ class _Builder:
     def node(self, nid: str, ntype: str, **attrs) -> str:
         nid = _slug(nid)
         if nid in self.nodes:
-            # Узел уже есть (например, цель объявлена планом и упомянута blueprint'ом ссылкой):
-            # дозаполняем недостающие атрибуты, тип НЕ переписываем — первый источник главнее.
+
+
             for k, v in attrs.items():
                 if v is not None and self.nodes[nid].get(k) in (None, ""):
                     self.nodes[nid][k] = v
@@ -266,13 +266,13 @@ def _outcome_verdict(outcome: dict) -> str:
 
 class _PlanContext(NamedTuple):
     """Что проход плана отдаёт паспортам функций."""
-    # goal id -> id узла outcome: куда нацеливать функции.
+
     goal_outcome: dict[str, str]
-    # id функции -> что в плане носит то же имя: {"цель"} / {"работа"} / обе. Кит РАЗЛИЧАЕТ источник
-    # спора, поэтому и человеку говорит, что именно искать в плане, а не «цель или работа».
+
+
     name_taken_in_plan: dict[str, set[str]]
-    # id функции -> сколько ЕЩЁ записей плана не вошло в граф вместе с тёзкой (исход цели и работы
-    # под ней). Без этого числа пробел занижал бы масштаб: терялась не одна строка, а поддерево.
+
+
     name_conflict_dropped: dict[str, int]
 
 
@@ -288,11 +288,11 @@ def _plan_pass(b: _Builder, plan: dict, feature_ids: set[str]) -> _PlanContext:
         if not isinstance(g, dict) or not _text(g.get("id")):
             continue
         if _slug(g["id"]) in feature_ids:
-            # Цель плана — тёзка функции. Узел-цель не заводим по той же причине, что и работу:
-            # иначе функция навсегда становится целью, получает чужие для этого типа атрибуты, и
-            # сборка отвечает про «устаревший реестр типов» — мимо настоящей причины. Вместе с
-            # целью за графом остаётся её поддерево: исход и работы под ней — считаем их, чтобы
-            # пробел назвал масштаб потери, а не одну строку.
+
+
+
+
+
             gid_conflict = _slug(g["id"])
             name_taken_in_plan.setdefault(gid_conflict, set()).add("цель")
             name_conflict_dropped[gid_conflict] = _plan_records_lost_with(gid_conflict, plan)
@@ -309,21 +309,21 @@ def _plan_pass(b: _Builder, plan: dict, feature_ids: set[str]) -> _PlanContext:
         if not isinstance(w, dict) or not _text(w.get("id")):
             continue
         goal_ref = _slug(w.get("goal")) if _text(w.get("goal")) else None
-        # Цель работы «есть», если она стала узлом ИЛИ не стала ровно из-за спора имён: во втором
-        # случае работа тоже осталась за графом по вине конфликта, и молчать о ней нельзя. Прежде
-        # выход происходил раньше проверки на тёзку, и при двойном споре второй конфликт пропадал.
+
+
+
         goal_exists = bool(goal_ref) and (b.type_of(goal_ref) == "goal"
                                           or "цель" in name_taken_in_plan.get(goal_ref, set()))
         if not goal_exists:
             continue                      # работа без резолвимой цели узлом не была и раньше
         if _slug(w["id"]) in feature_ids:
-            # Работа плана — тёзка функции. Узел-инициативу не заводим (иначе функция им и
-            # останется), потерю называем на самой функции: молчать о ней значило бы спрятать
-            # конфликт данных. Говорим об этом только когда работа ДЕЙСТВИТЕЛЬНО стала бы узлом:
-            # иначе пробел сообщал бы о потере там, где терять было нечего. Если цель работы сама
-            # за графом из-за спора имён, называем ПЕРВОПРИЧИНУ: переименовать работу мало —
-            # родителя всё равно нет, и совет «переименуй одну из них» обещал бы лечение, которого
-            # не будет.
+
+
+
+
+
+
+
             kind = ("работа" if b.type_of(goal_ref) == "goal"
                     else "работа, но первым разведи имена у её цели")
             name_taken_in_plan.setdefault(_slug(w["id"]), set()).add(kind)
@@ -365,9 +365,9 @@ def _feature_ladder(b: _Builder, feat: dict, links: dict, feature_ids: set[str])
     chain = [("goal", links.get("goal")), ("initiative", links.get("initiative")),
              ("epic", links.get("epic")), ("feature", feat["id"])]
     declared_levels = [(t, _slug(v)) for t, v in chain if _text(v)]
-    # Уровень, чьё имя носит ФУНКЦИЯ, выпадает из цепочки ЦЕЛИКОМ, а не пропускается в одной паре:
-    # иначе пара, где тёзка стоит РЕБЁНКОМ, выпускала ребро «цель содержит чужую функцию» — связь,
-    # которой никто не объявлял, и функция молча получала чужую цель.
+
+
+
     broken_links = [pid for ptype, pid in declared_levels
                     if ptype != "feature" and pid in feature_ids]
     present = [(t, pid) for t, pid in declared_levels
@@ -376,17 +376,17 @@ def _feature_ladder(b: _Builder, feat: dict, links: dict, feature_ids: set[str])
         if CONTAINS_LADDER.index(ctype) <= CONTAINS_LADDER.index(ptype):
             continue   # не сверху вниз по лестнице — валидного ребра contains нет
         if not b.has(pid):
-            # Уровень объявлен ссылкой, а своего источника у него нет. Для эпика и инициативы это
-            # норма (их нигде и не объявляют отдельно). Для ЦЕЛИ — нет: цели живут в
-            # `planning/plan.yaml`, и ссылка на отсутствующую там цель означает, что нить оборвана
-            # в данных. Помечаем узел `unresolved`, чтобы обход назвал разрыв вслух, а не выдавал
-            # заглушку за настоящую цель (см. trace: вердикт остаётся `unmoored`).
+
+
+
+
+
             extra = {"unresolved": True} if ptype == "goal" else {}
             b.node(pid, ptype, title=pid, **extra)
         elif b.type_of(pid) != ptype:
-            # Имя занято узлом ДРУГОГО типа (например, работа плана зовётся так же, как объявленная
-            # цель). Связать разнотипное значило бы выдать тёзку за родителя: ребра нет, потеря
-            # названа, а про цель обход и так увидит по `declared_goal`.
+
+
+
             broken_links.append(pid)
             continue
         b.edge(pid, "contains", cid)
@@ -521,13 +521,13 @@ def _learning_pass(b: _Builder, learnings: list[tuple[Path, dict]], graph_dir: P
             if oid:
                 b.edge(iid, "derived-from", oid)
 
-        # Явная привязка урока к outcome, из которого он извлечён («чему научились по результату»).
-        # До сих пор `insight -derived-from-> outcome` появлялось лишь КОСВЕННО — через совпадение
-        # feature и его нацеленность на исход. Здесь урок ОБЪЯВЛЯЕТ outcome напрямую (`derived_from_
-        # outcome`), и это ДЕКЛАРАЦИЯ (как decision/built_by): нить «outcome -> чему научились»
-        # замыкается на КОНКРЕТНЫЙ исход, а не выводится молча. Ребро выпускаем всегда; ссылка на
-        # несуществующий outcome оставляет висящий конец -> validate_knowledge_graph краснит. Нет
-        # поля -> нет объявленного ребра (косвенная привязка выше остаётся) — это НЕ пробел.
+
+
+
+
+
+
+
         oref = fl.get("derived_from_outcome")
         if _text(oref):
             b.edge(iid, "derived-from", _slug(oref))
@@ -591,10 +591,10 @@ def build_graph(child_root: str | os.PathLike) -> dict:
 
     src = _load_sources(root)   # единственное чтение диска (#1134)
 
-    # Четыре прохода по источникам. Раньше все четыре жили одним телом на 275 строк — самой длинной
-    # функцией репозитория; ратчет размера (#1119) остановил её рост, а этот разрез (#1127) вернул
-    # ей читаемость. Порядок проходов — часть контракта: план даёт цели, паспорта на них ссылаются,
-    # обучение и ревью цепляются к уже созданным функциям.
+
+
+
+
     plan_ctx = _plan_pass(b, src.plan, src.feature_ids)
     feature_outcome = _feature_pass(b, src, plan_ctx, graph_dir)
     _learning_pass(b, src.learnings, graph_dir, feature_outcome)
@@ -636,12 +636,12 @@ def feature_life_source(graph: dict, feature: str, child_root: str | os.PathLike
         data = _load_yaml((graph_dir / ref).resolve())
         return data if isinstance(data, dict) else {}
 
-    # Аудитория — из связанного паспорта функции.
+
     bp_feat = (_read(_text(fnode.get("blueprint"))).get("feature") or {})
     if isinstance(bp_feat, dict) and _text(bp_feat.get("audience")):
         out["audience"] = _text(bp_feat["audience"])
 
-    # Гипотеза / решение / выводы / следующий шаг — из связанного урока (первое ребро feeds).
+
     fl_ref = None
     for e in graph.get("edges") or []:
         if isinstance(e, dict) and e.get("type") == "feeds" and _slug(e.get("to")) == fid:
@@ -664,8 +664,8 @@ def feature_life_source(graph: dict, feature: str, child_root: str | os.PathLike
         if _text(chosen.get("option")):
             out["solution_chosen"] = _text(chosen["option"])
     elif (why := _decision_reason(graph, fid, root)):
-        # Урок обоснования не несёт — его несёт СВЯЗАННОЕ решение (`decision -motivates-> feature`),
-        # поле `reason` эпизода в decisions/registry.yaml. Улика — это решение, а не урок.
+
+
         out["solution_rationale"], out["solution_rationale_decision"] = why
     return out
 
@@ -680,9 +680,9 @@ def _decision_reason(graph: dict, fid: str, root: Path) -> tuple[str, str] | Non
                 None)
 
 
-# ── Вопросы к собранному графу — в сателлите `knowledge_graph_query` ─────────────────────────────
-# Реэкспорт намеренный: зовущий код (CLI, презентер, scorecard) знает один вход `knowledge_graph`,
-# и разрез файла по размеру не должен становиться переездом публичной поверхности.
+
+
+
 from ai_ops_kit.intelligence.knowledge_graph_query import (  # noqa: E402,F401
     _climb_to_goal,
     _index,

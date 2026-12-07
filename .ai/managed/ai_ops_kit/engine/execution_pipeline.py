@@ -32,13 +32,13 @@ from ai_ops_kit.engine import tool_loop             # noqa: E402
 from ai_ops_kit.engine import run_plan              # noqa: E402  (build_plan в run_pipeline)
 
 
-# ---------------------------------------------------------------------------
-# Submodule imports — functions extracted into focused modules for maintainability.
-# All names are re-exported so that `execution_pipeline.XXX` continues to work.
-# ---------------------------------------------------------------------------
+
+
+
+
 from ai_ops_kit.engine.pipeline_helpers import (  # noqa: E402,F401
     _profile_summary, _intake_evidence, NO_SELF_REVIEW, _reviewable_gates,
-    _gate_checklist, _parse_yaml_block, _openspec_validate, _authoring_specs,
+    _gate_checklist, _parse_yaml_block, _openspec_validate, _authoring_specs, _specification_mode,
     acceptance_blocks_ready,
 )
 from ai_ops_kit.engine.pipeline_git import (  # noqa: E402,F401
@@ -60,25 +60,25 @@ from ai_ops_kit.engine.pipeline_evidence import (  # noqa: E402,F401
     _run_reviews, _review_security, _human_approval_domains_uncovered,
     contour_consistency_evidence,          # v3.35: исполнение гейта connectivity контуров
 )
-# v3.38 (K6): readiness/security-оценка вынесена в pipeline_readiness — реэкспорт,
-# чтобы execution_pipeline._assess_readiness/_evaluate_security/_build_not_yet_list
-# продолжали резолвиться (внутренние вызовы + тесты через execution_pipeline.X).
+
+
+
 from ai_ops_kit.engine.pipeline_readiness import (  # noqa: E402,F401
     _assess_readiness, _build_not_yet_list, _evaluate_security,
 )
-# v3.38+ (deep-cut): кластер изоляции/окружения/сборки evidence вынесен в pipeline_setup —
-# реэкспорт, чтобы execution_pipeline._setup_isolation/_prepare_environment/_commit_work/
-# _assemble_evidence/_seam_scan_advisory продолжали резолвиться (внутренние вызовы run_pipeline +
-# тесты через execution_pipeline.X). run_pipeline остаётся здесь.
+
+
+
+
 from ai_ops_kit.engine.pipeline_setup import (  # noqa: E402,F401
     _setup_isolation, _prepare_environment, _commit_work, _assemble_evidence,
     _seam_scan_advisory, _provision_kit_gate_tools, _coordinator_bin_dir,
 )
-# Разрез фасад + сателлит: билдеры отчёта и стадии конвейера вынесены в pipeline_stages —
-# реэкспорт, чтобы execution_pipeline.X продолжало резолвиться (внутренние вызовы run_pipeline /
-# _pipeline_build_report + тесты через execution_pipeline.X). Одностороннее ребро: pipeline_stages
-# НЕ импортирует execution_pipeline (выносимые функции не зовут _deliver_pr/_pipeline_build_report/
-# run_pipeline), поэтому цикла нет.
+
+
+
+
+
 from ai_ops_kit.engine.pipeline_stages import (  # noqa: E402,F401
     _build_loop_section, _build_commit_section, _build_containment, _plan_delivery,
     _compute_overall_status, _security_pack_for_report, _pipeline_check_spec_drift,
@@ -169,9 +169,9 @@ def _pipeline_build_report(*, plan, child_root, profile, sandbox, pol, loop, app
                     "undetermined": profile.get("undetermined", [])},
         "containment": _build_containment(sandbox, pol, loop),
         "loop": _build_loop_section(loop, applied),
-        # P1 (аудит «непесочный дефолт + сеть ON»): поза изоляции ВИДНА, а не молчит. Дефолт
-        # sandbox=False НЕ флипаем (флип сломал бы прогоны без Docker) — закрываем находку ЧЕСТНОСТЬЮ:
-        # sandboxed/network едут в отчёт, а рендер называет пониженную изоляцию человеку.
+
+
+
         "isolation": {"worktree": worktree_rel,     # каталог изоляции (None -> прогон в основном дереве)
                       "sandboxed": bool(sandbox),
                       "network": "on" if pol.allow_network else "restricted"},
@@ -189,30 +189,31 @@ def _pipeline_build_report(*, plan, child_root, profile, sandbox, pol, loop, app
         # видно, ЧЕМ подтверждена правка (или почему не подтверждена).
         "regression": regression_proof,
         "checks": coll["checks"],
+        "verification": coll.get("verification"),
         "exemptions": sorted(exempt),          # флаги, освобождённые как неприменимые (видно, не тихо)
         "tests_warn": tests_warn,              # громкий сигнал об отсутствии тестов (если есть)
         "gates": {"evaluated": gates["evaluated_gates"], "unmet": gates["unmet_gates"],
                   "blocked": gates["blocked"],
                   "other_blocking_unmet": other_blocking_unmet,   # P0.1: блокирующие ≠ impl_verification
-                  # КТО ЗАКРЫЛ: разбивка validator/judge/writer/human. Без неё отчёт утверждал
-                  # «гейты пройдены» одинаково и там, где считала машина, и там, где высказался
-                  # судья. 19 гейтов из 35 не имеют валидатора вовсе.
+
+
+
                   "closure": gates.get("closure"),
                   "claim_origins": gates.get("claim_origins"),
-                  # веха 4.2 (#588): вердикт честности evidence — verified привилегирует
-                  # детерминированные сигналы; AI-суждение advisory видно, а не выдаётся за доказательство.
+
+
                   "evidence_verdict": gates.get("evidence_verdict"),
-                  # evidence/аудит (аудит v2.79): полные per-gate результаты, не только сводка
+
                   "gate_results": gates.get("gate_results"),
                   "tested_revision": committed_sha},
-        # v2.121 (P1.2 п.4): покрыло ли человеко-одобрение фактически изменённые пути (после диффа)
+
         "approval_recheck": approval_recheck,
         # v3.35.2: НАХОДКИ ГЕЙТА СВЯЗНОСТИ ДОХОДЯТ ДО ЧЕЛОВЕКА. Гейт исполнялся и писал evidence, но
         # вывод прогона о нём молчал: «описание продукта отстало от кода» существовало только внутри
         # yaml-артефакта. Гейт, чьи находки не видны, — это гейт, которого нет.
         "contour_consistency": contour_consistency,
-        # v2.83 Full RunPlan: трейс независимых ревью (какие ai-review гейты судились, вердикт,
-        # что читал судья, что отклонено). None -> ревью не запускалось (нет --review/reviewer).
+
+
         "reviews": reviews,
         # v3.1.9: UIEvidenceBundle, собранный на ТОЧНОМ committed_sha (qualification evidence). None,
         # если калибровка выкл / evidence инжектировано / нет коммита. commit_sha в bundle привязан.
@@ -230,21 +231,21 @@ def _pipeline_build_report(*, plan, child_root, profile, sandbox, pol, loop, app
         # `security_pack.for_report` — белый список полей: значения секретов и содержимое файлов в
         # отчёт не уезжают (он лежит в репозитории и попадает в PR).
         "security_scan": _security_pack_for_report(security_pack_result),
-        # v2.86 Product Authoring: трейс произведённых артефактов (requirements/plan) — что
-        # авторизовано, валидна ли форма, какие required_evidence закрыты. None -> без --author.
+
+
         "authored": authored,
         # baseline-diff: None вне режима; иначе — статусы проверок на базе + регрессии/починки
         "baseline": ({"checks": {k: (v or {}).get("status") for k, v in (baseline_checks or {}).items()},
                       "regressions": regressions, "fixed": fixed, "no_regressions": no_regressions,
                       "unstable_checks": rd.get("unstable_checks") or []} if baseline_diff else None),
         "ready_criterion": ready_criterion,    # all-green | no-regressions
-        # v2.106 enforcement: spec-depth (незакрытые разделы уровня, мапящиеся на unmet-гейты) и
-        # context-budget overflow — блокируют ready наравне с гейтами.
+
+
         "spec_depth": {"level": _level, "missing": spec_depth_missing, "ok": spec_depth_ok},
-        # v2.110 Real Spec-First: реальный spec.yaml существует, но неполон -> блокирует implementation
+
         "spec_first": {"artifact_present": bool(spec_incomplete) or _sl._spec_path(child_root, wid).is_file(),
                        "incomplete_sections": spec_incomplete, "ok": spec_complete_ok,
-                       # v2.123 (P0.1): pre-authoring запущен ДО реализации; невалидная спека -> 0 кода
+
                        "prestage": {"ran": bool(author and author_proposer is not None),
                                     "invalid": [e.get("gate") for e in spec_prestage_bad],
                                     "implementation_skipped": bool(spec_prestage_bad)}},
@@ -262,6 +263,16 @@ def _pipeline_build_report(*, plan, child_root, profile, sandbox, pol, loop, app
     return report
 
 
+def _pipeline_project_profile(work_root, signals):
+    """Прочитать профиль реального worktree до install/model phases."""
+    try:
+
+        signals['specification_validation'] = _specification_mode(work_root)
+    except ValueError as exc:
+        return None, {'kind': 'execution-pipeline', 'status': 'error', 'ready_for_pr': False, 'error': str(exc)}
+    return project_detector.detect(work_root), None
+
+
 def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
                  max_steps=40, feature=None, commit=False, allow_missing_tests=True,
                  isolate=False, open_pr=False, install_deps=True, baseline_diff=False,
@@ -272,7 +283,8 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
                  calibrated_enforcement=False, ui_evidence=None,   # v3.1.8 калиброванное UI-enforcement
                  strict_judge_qualified=True,   # v3.7.1: есть ли QUALIFIED security/integration судья
                  security_reviewer_proposer=None,   # v3.7.3 (#5): ОТДЕЛЬНЫЙ security-судья (не общий reviewer)
-                 reevaluate_only=False):   # v3.8.4: переоценить гейты существующего HEAD БЕЗ переавторинга
+                 reevaluate_only=False, verification_intent="merge_candidate", review_handoff_root=None,
+                 base_revision=None, human_review_context=None):
     """Один прогон движка: [worktree-изоляция] -> детект -> правки через tool-loop ->
     [commit на ветке] -> evidence (на зафиксированном SHA) -> гейты RunPlan.
 
@@ -288,6 +300,22 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
 
     v2.94 (One Run Transaction): если plan передан контроллером — используем ЕГО (не строим второй),
     чтобы pipeline и lifecycle жили в одной транзакции с общим WorkItem/RunPlan."""
+    from ai_ops_kit.gates import verification_tiers
+    if verification_intent is None:
+        verification_intent = "merge_candidate"
+    try:
+        verification_tiers.decide_tier([], lifecycle_intent=verification_intent)
+    except ValueError as exc:
+        return {"kind": "execution-pipeline", "status": "error", "ready_for_pr": False, "error": str(exc)}
+    from ai_ops_kit.shared import budget as budget_mod
+    signals = dict(signals or {})
+    try:
+        budget = budget_mod.resolve_budget(budget, signals.get("execution_budget"),
+                                           (plan or {}).get("execution_budget"))
+        budget.ensure_execution_supported()
+    except (ValueError, budget_mod.BudgetExceeded) as exc:
+        return {"schema_version": 1, "kind": "execution-pipeline", "status": "blocked", "ready_for_pr": False,
+                "blocked_by": "execution-budget", "error": str(exc)}
     # K0-проводка: сверка параметров прогона с контрактом ядра (страж дрейфа kernel/ports).
     _pipeline_check_spec_drift(task, signals, child_root, feature, write_scope,
                                max_steps=max_steps, commit=commit, baseline_diff=baseline_diff,
@@ -296,15 +324,16 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
     signals = dict(signals or {})
     signals.setdefault("task_text", task)
 
-    # 2. план (нужен workitem_id для имени ветки/worktree). v2.94: принимаем готовый план от
-    #    контроллера; иначе строим сами (обратная совместимость: прямой вызов run_pipeline).
+
+
     if plan is None:
         plan = run_plan.build_plan(signals, workitem_id=feature)
+    plan["execution_budget"] = budget.limits()
     wid = plan["workitem_id"]
 
-    # 1b. изоляция + base-binding + resume -> _setup_isolation (K6). Прогон в отдельном worktree на
-    #     ветке ai-ops/<id>, основное дерево child не трогается; при отказе — ранний честный выход.
-    _iso = _setup_isolation(child_root, wid, base, isolate=isolate, resume=resume,
+
+
+    _iso = _setup_isolation(child_root, wid, base, isolate=isolate, resume=resume, base_revision=base_revision,
                             reevaluate_only=reevaluate_only, discard_previous=discard_previous,
                             open_pr=open_pr)
     if _iso.get("error"):
@@ -312,40 +341,40 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
     work_root, worktree_rel = _iso["work_root"], _iso["worktree_rel"]
     resume_info, base_binding = _iso["resume_info"], _iso["base_binding"]
     base_ref, base_sha, delivery_pf = _iso["base_ref"], _iso["base_sha"], _iso["delivery_pf"]
+    profile, profile_error = _pipeline_project_profile(work_root, signals)
+    if profile_error:
+        return profile_error
 
-    # 1. детект стека (в рабочем дереве)
-    profile = project_detector.detect(work_root)
 
-    # 3. политика по умолчанию: execution, границы — по work_root (containment внутри помощника).
     pol = _pipeline_resolve_policy(policy, sandbox, work_root, write_scope)
     is_git = _git(work_root, "rev-parse", "--is-inside-work-tree")[0] == 0
 
-    # 3b/3c. фаза install-deps (K6: _prepare_environment).
+
     prepare, prepare_ok, baseline_checks, prepare_mutated_tree = _prepare_environment(
         profile, work_root, pol, is_git, install_deps=install_deps, isolate=isolate,
-        baseline_diff=baseline_diff)
+        baseline_diff=baseline_diff, read_only=base_revision is not None)
 
-    # 4/4a. фаза spec-gate: prompt-контекст (task+профиль+prelude/resume+провалы базы) + pre-authoring
-    #       Spec-First (K6: _assemble_context_and_author).
+
+
     ctx, authored, authored_ev, spec_prestage_bad = _assemble_context_and_author(
         task, profile, plan, wid, work_root, budget,
         context_prelude=context_prelude, resume_context=resume_context,
         baseline_diff=baseline_diff, baseline_checks=baseline_checks,
         author=author, author_proposer=author_proposer, reevaluate_only=reevaluate_only)
 
-    # 4b. фаза execute (tool-loop): реализация + распознавание факта правок (K6: _run_tool_loop).
+
     loop, applied, shell_changed, self_committed, head_sha = _run_tool_loop(
         proposer, work_root, pol, ctx, is_git, budget=budget, max_steps=max_steps,
         reevaluate_only=reevaluate_only, spec_prestage_bad=spec_prestage_bad)
 
-    # 5. фаза commit: фиксация на ветке ai-ops/<wid> ДО evidence — evidence бьётся о ТОЧНЫЙ SHA
-    #    (K6: _commit_work).
+
+
     committed_sha, work_branch, work_produced_by, tree_clean_before_checks = _commit_work(
         work_root, wid, task, is_git, applied, authored, shell_changed, self_committed, head_sha,
         commit=commit, reevaluate_only=reevaluate_only)
 
-    # 6. evidence на зафиксированном SHA + наполнение gate_ev (collect/intake/regression/authored/
-    #    reevaluate-seed/освобождения/UI-evidence/seam-scan/reviews/security) -> _assemble_evidence (K6).
+
+
     _ev = _assemble_evidence(
         profile, work_root, pol, child_root, wid, plan, signals, loop,
         commit=commit, is_git=is_git, committed_sha=committed_sha, base_sha=base_sha,
@@ -353,9 +382,11 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
         calibrated_enforcement=calibrated_enforcement, ui_evidence=ui_evidence,
         review=review, reviewer_proposer=reviewer_proposer, budget=budget,
         strict_judge_qualified=strict_judge_qualified,
-        security_reviewer_proposer=security_reviewer_proposer, reevaluate_only=reevaluate_only)
-    # распаковываем только то, что нужно ФАЗАМ ниже (gates/readiness); поля, идущие лишь в отчёт,
-    # проецируются прямо из _ev в _pipeline_build_report — не плодим неиспользуемые локали.
+        security_reviewer_proposer=security_reviewer_proposer, reevaluate_only=reevaluate_only,
+        verification_intent=verification_intent, review_handoff_root=review_handoff_root,
+        human_review_context=human_review_context)
+
+
     coll = _ev["coll"]
     gate_ev = _ev["gate_ev"]
     tree_clean_after_checks = _ev["tree_clean_after_checks"]
@@ -364,7 +395,7 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
     security_pack_result = _ev["security_pack_result"]
     effective_approval_signals = _ev["effective_approval_signals"]
 
-    # 7. гейты RunPlan (base + треки) + печать закрытия человеку + персист gate-evidence билда.
+
     gates = _pipeline_run_gates(plan, gate_ev, committed_sha, signals, not_applicable, exempt_reason,
                                 reevaluate_only=reevaluate_only, worktree_rel=worktree_rel,
                                 child_root=child_root, wid=wid)
@@ -379,6 +410,7 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
         require_fix=require_fix, tree_clean_before_checks=tree_clean_before_checks,
         tree_clean_after_checks=tree_clean_after_checks, prepare_ok=prepare_ok,
         commit=commit, effective_approval_signals=effective_approval_signals,
+        approval_base=base_sha if base_revision is not None else None,
         security_pack_result=security_pack_result, gate_ev=gate_ev)
     ready = rd["ready"]
     env_qualified = rd["env_qualified"]
@@ -391,18 +423,18 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
     spec_bad_status = rd["spec_bad_status"]
     context_overflow = rd["context_overflow"]
 
-    # 8. доставка (P0.4 аудит v2.79): draft PR отделён от ready_for_pr. Если --open-pr запрошен,
-    #    УСПЕХ прогона требует реально открытого PR; провал доставки не маскируется зелёным.
-    # v3.0.16 Phase A (finding аудита #1): run_pipeline НИКОГДА не выполняет внешнюю доставку — только
-    # возвращает DeliveryPlan. Единственный разрешённый вызывающий _deliver_pr — транзакционный контроллер
-    # (ai_ops_run), который доставляет ТОЛЬКО после durable-фиксации RunHandoff+report+journal +
-    # DeliveryIntent. Так прямой вызов run_pipeline(..., open_pr=True) больше НЕ может обойти lifecycle-
-    # барьер (прежде defer_delivery=False давал inline-доставку). Параметр defer_delivery устарел и
-    # игнорируется (внешнее действие из pipeline запрещено архитектурно).
+
+
+
+
+
+
+
+
     delivery, delivery_plan, can_deliver = _plan_delivery(
         open_pr, ready, committed_sha, work_branch, base_binding, base_ref, base_sha,
         work_root, wid, task, delivery_pf)
-    # ready есть, доставка НЕ выполнена в pipeline: overall — «готово к доставке» (контроллер финализирует).
+
     overall_status = _compute_overall_status(ready, can_deliver, open_pr)
 
     not_yet = _build_not_yet_list(commit, env_qualified, open_pr, spec_prestage_bad,
@@ -410,7 +442,7 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
                                   context_overflow, approvals_cover_ok, approval_recheck,
                                   acceptance_block_reason=(acceptance_block_reason if acceptance_block else None), checks=coll["checks"])
 
-    # сборка единого отчёта прогона (чистая проекция состояния фаз) + fail-closed инварианты (K7).
+
     report = _pipeline_build_report(
         plan=plan, child_root=child_root, profile=profile, sandbox=sandbox, pol=pol,
         loop=loop, applied=applied, worktree_rel=worktree_rel, base_binding=base_binding,
@@ -422,6 +454,7 @@ def run_pipeline(task, signals, child_root, proposer, policy=None, budget=None,
         spec_prestage_bad=spec_prestage_bad, ev=_ev, rd=rd, gates=gates, ready=ready,
         delivery=delivery, delivery_plan=delivery_plan, overall_status=overall_status,
         not_yet=not_yet)
+    report["budget"] = budget.to_dict()
     _pipeline_check_invariants(report)
     return report
 
@@ -436,7 +469,7 @@ def _assemble_context_and_author(task, profile, plan, wid, work_root, budget, *,
     # v2.108: compiled payload из ContextBundle РЕАЛЬНО в prompt (не только отчёт).
     if context_prelude:
         ctx = context_prelude + "\n\n" + ctx
-    # v2.109 Real Resume: состояние из RunHandoff в начало prompt — модель ПРОДОЛЖАЕТ, а не переделывает.
+
     if resume_context:
         ctx = resume_context + "\n\n" + ctx
     if baseline_diff:
@@ -444,9 +477,9 @@ def _assemble_context_and_author(task, profile, plan, wid, work_root, budget, *,
         if fails:
             ctx += ("\n\n=== ТЕКУЩИЕ ПРОВАЛЫ ПРОВЕРОК НА БАЗЕ (почини относящиеся к задаче; "
                     "не ломай остальное) ===\n" + fails)
-    # 4a. v2.123 (P0.1) Spec-First: СНАЧАЛА автор (requirements/plan/spec), движок валидирует ФОРМУ.
-    #     Невалидный артефакт -> tool loop НЕ запускается (0 impl-вызовов). Валидные -> в prompt.
-    #     Качество судит независимый ревьюер (--review)/человек, не эта проверка формы.
+
+
+
     authored, authored_ev = None, {}
     spec_prestage_bad = []
     if author and author_proposer is not None and not reevaluate_only:
@@ -465,12 +498,12 @@ def _run_tool_loop(proposer, work_root, pol, ctx, is_git, *, budget, max_steps,
     """Фаза execute: снять HEAD до правок, прогнать реализацию через модель (или пропустить при
     reevaluate/невалидной pre-spec), распознать факт правок из git (broker/shell/model-commit).
     v3.38 (K6): вынесено из run_pipeline. -> (loop, applied, shell_changed, self_committed, head_sha)."""
-    # HEAD НА СТАРТЕ — точка отсчёта «что произвёл ИМЕННО ЭТОТ прогон». С base_sha сравнивать нельзя:
-    # при resume/reevaluate и на ушедшей вперёд ветке HEAD != база ДО работы -> кит увидел бы работу,
-    # которой не делали.
+
+
+
     _rc_hb, _out_hb, _ = _git(work_root, "rev-parse", "HEAD") if is_git else (1, "", "")
     head_before = _out_hb.strip() if _rc_hb == 0 else None
-    # 4b. tool-loop: реализация. Пропускается при невалидной pre-spec (Spec-First: нет спеки -> нет кода).
+
     if reevaluate_only:
         # v3.8.4: НЕ авторим и НЕ гоняем loop — переоцениваем существующий HEAD как есть (0 вызовов).
         loop = {"schema_version": 1, "kind": "tool-loop-report", "stopped": "reevaluate-only",
@@ -485,8 +518,8 @@ def _run_tool_loop(proposer, work_root, pol, ctx, is_git, *, budget, max_steps,
     # v2.93: факт правок из git (tracked-diff ИЛИ новые untracked), не только из счётчика write —
     # иначе правки через shell (sed/форматтер) не считались «применено» и коммит терялся.
     shell_changed = bool(applied) or (is_git and _has_changes(work_root))
-    # НАХОДКА ИИ-СРЕДЫ: модель может закоммитить САМА — дерево чистое, applied пусто, _has_changes False,
-    # хотя коммит уже на ветке. Третий факт: HEAD сдвинулся ЗА ЭТОТ прогон.
+
+
     self_committed, head_sha = (_head_advanced(work_root, head_before)
                                 if is_git else (False, None))
     return loop, applied, shell_changed, self_committed, head_sha

@@ -329,12 +329,12 @@ def to_message(briefing: dict):
     technical.update(_foundation_freshness_technical(ff))
 
     kit_line = _kit_setup_line(verdict)
-    # Свежесть фундамента — продуктовый совет (пересмотреть Vision), НЕ настройка кита: строку даём
-    # ТОЛЬКО когда есть измеримый кандидат, иначе молчим (честность превыше полноты).
+
+
     fresh_line = _foundation_freshness_line(ff)
 
-    # ВЕДЁМ С ПРОДУКТА. Есть продуктовая потребность -> она в заголовке, сводке, «почему» и решении;
-    # настройка кита — отдельной строкой в «Дальше».
+
+
     if precs:
         lead = precs[0]
         needs = "; ".join(p.get("need", "") for p in precs)
@@ -352,7 +352,7 @@ def to_message(briefing: dict):
             why_it_matters=lead.get("why"),
             decision=decision, next_steps=next_steps, technical=technical)
 
-    # Продуктовых рекомендаций нет — честно различаем «данных не хватает» и «данные есть, срочного нет».
+
     if not enough:
         return presenter.message(
             status="degraded", headline="Пока не могу советовать по продукту",
@@ -397,9 +397,9 @@ def run_intent(task, child_root, signals, a):
     if js:
         print(json.dumps(briefing, ensure_ascii=False, indent=2, default=str))
         return 0
-    # ЕДИНЫЙ ПУТЬ НАРУЖУ — через presenter: смысл на product, тех.детали на technical/debug.
+
     print(presenter.render(to_message(briefing),
                            audience=presenter.audience_from_config(child_root)))
-    # Код возврата — ГОТОВНОСТЬ фундамента: not_ready -> non-zero, чтобы «предложение» не выглядело
-    # успехом, когда обязательные части не закрыты (как `contract`/`next`).
+
+
     return 0 if briefing["verdict"]["verdict"] == "valid" else 1

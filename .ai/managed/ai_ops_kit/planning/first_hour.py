@@ -16,14 +16,47 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 NEEDS_ANSWERS = "needs_answers"
 READY = "ready"
 BLOCKED_UNDERSTANDING = "blocked_understanding"
 
-# Куда ложится ПЕРВЫЙ РЕЗУЛЬТАТ файлом (зона `generated` — сгенерированное китом, не история
-# продукта и не правится руками). Конец установки — не строка «установлено», а этот файл: его
-# человек может открыть и с ним работать.
+
+
+
 RESULT_REL = ".ai/generated/first-result.md"
+
+
+CONSOLE_DECISION = ".ai/project/product-console/creation-choice.txt"
+
+
+def existing_console(root):
+    root = Path(root)
+    for rel in ("product-console.html", "dashboard/index.html", "product-console/index.html",
+                "docs/product-console.html"):
+        if (root / rel).is_file() or (root / rel).is_symlink():
+            return rel
+    return None
+
+
+def console_offer(root):
+    root = Path(root)
+    if existing_console(root):
+        return None
+    decision = root / CONSOLE_DECISION
+    if decision.exists() or decision.is_symlink():
+        if not decision.resolve().is_relative_to(root.resolve()) or decision.is_symlink():
+            return None
+        try:
+            if decision.read_text(encoding="utf-8").strip() != "yes":
+                return None
+        except (OSError, UnicodeError):
+            return None
+    return {"request": "Создай пульт продукта",
+            "message": "Создать локальный пульт продукта из целей, плана и метрик? "
+                       "«Да» — стандартный вид, «настроить под проект» — свой вид, «нет» — отказаться. "
+                       "Позже можно попросить: «Создай пульт продукта»."}
 
 
 def run(child_root, *, apply=False, budget_left=None, understanding=None) -> dict:
@@ -48,30 +81,37 @@ def run(child_root, *, apply=False, budget_left=None, understanding=None) -> dic
 
     out = {"schema_version": 1, "kind": "first-hour", "classification": cls,
            "understanding": und, "questions": questions, "blocking_questions": blocking,
-           "conflicts": conflicts, "bootstrap": None, "bootstrap_applied": False, "next": None}
+           "conflicts": conflicts, "bootstrap": None, "bootstrap_applied": False, "next": None,
+           "dashboard_offer": None}
 
-    # Дерево не прочиталось — останавливаемся раньше всего: bootstrap на выдумке был бы вреден.
+
     if cls == "UNKNOWN":
         out["stage"] = BLOCKED_UNDERSTANDING
         return out
 
-    # Блокирующие вопросы ИЛИ противоречие источников — направление собирать рано. Это честная
-    # остановка, а не провал: кит называет, чего не хватает, и не выдаёт непроверенное за готовое.
+
+
     if blocking or conflicts:
         out["stage"] = NEEDS_ANSWERS
         return out
 
-    # Ответов хватает: собираем направление и план. Без apply — предпросмотр (что БУДЕТ создано).
+
     boot_plan = _boot.plan(child_root, und)
     out["bootstrap"] = _boot.apply(child_root, boot_plan, und) if apply else boot_plan
     out["bootstrap_applied"] = bool(apply)
 
-    # Следующую работу считаем только когда план РЕАЛЬНО есть (после apply): иначе next_work читал бы
-    # пустой/заготовочный план и «рекомендация» была бы ни о чём. Сухой предпросмотр честно без next.
+
+
     if apply and not (out["bootstrap"] or {}).get("error"):
         out["next"] = _nw.compute(child_root, budget_left=budget_left)
 
     out["stage"] = READY
+    nxt = out.get("next") or {}
+    if (apply is True and not (out["bootstrap"] or {}).get("error")
+            and nxt.get("plan_present") is True and not nxt.get("plan_is_template")
+            and not nxt.get("plan_errors") and not (nxt.get("roadmap") or {}).get("errors")
+            and not nxt.get("error")):
+        out["dashboard_offer"] = console_offer(child_root)
     return out
 
 
@@ -174,6 +214,9 @@ def _render_ready(res: dict, cls: str) -> str:
     lines += ["## Как продолжить", "",
               "Очередь работ и рекомендация:", "", "    ai-ops next", "",
               "Или попроси кит начать первую работу.", ""]
+    offer = res.get("dashboard_offer")
+    if isinstance(offer, dict) and isinstance(offer.get("message"), str):
+        lines += ["## Пульт продукта", "", offer["message"], ""]
     return _join(lines)
 
 

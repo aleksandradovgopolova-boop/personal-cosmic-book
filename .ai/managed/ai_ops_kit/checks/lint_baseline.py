@@ -43,7 +43,7 @@ KIND = "ai-ops-lint-baseline"
 ESLINT_NATIVE_MIN = (9, 24)
 
 OK, GREW, NOT_CHECKED = "ok", "grew", "not_checked"
-# Инструменты, пишущие результат в файл (а не в stdout): вывод не зависит от лимита исполнителя.
+
 FILE_OUTPUT = ("eslint", "ruff", "golangci-lint")
 _EXE = {"import-linter": "lint-imports"}
 RULE_RU = (("ai-ops/id-match", "имя не латиницей"),
@@ -70,7 +70,7 @@ def grown(res: dict) -> list:
     return [g for r in res.get("tools") or [] for g in r.get("grown") or []]
 
 
-# ── Файл линии кита. ──────────────────────────────────────────────────────────────────────────
+
 def load(child_root) -> dict:
     p = Path(child_root) / BASELINE_REL
     try:
@@ -115,7 +115,7 @@ def counts(findings) -> dict:
     return out
 
 
-# ── Сравнение: краснеет только рост. ──────────────────────────────────────────────────────────
+
 def compare(frozen: dict, current: dict, findings=()) -> dict:
     """Линия против текущего замера. -> grown/shrunk + ужатая линия (рост в неё НЕ впитывается).
 
@@ -141,7 +141,7 @@ def compare(frozen: dict, current: dict, findings=()) -> dict:
             "now": sum(n for rs in current.values() for n in rs.values())}
 
 
-# ── Разбор вывода инструментов -> [(файл, правило, строка)]. ───────────────────────────────────
+
 def _rel(root: Path, path: str) -> str:
     p = Path(path)
     try:
@@ -202,7 +202,7 @@ def parse_import_linter(text: str) -> list:
     return found
 
 
-# ── Запуск инструмента: argv и разбор здесь, сам процесс — у вызывающего. ────────────────────
+
 def executable(root, tool: str):
     """Исполняемый файл инструмента профиля: локальный (node_modules/.bin, .venv/bin), затем PATH."""
     name = _EXE.get(tool, tool)
@@ -289,7 +289,7 @@ def run_tool(root, spec: dict, run, extra=(), targets=None) -> tuple:
         Path(tmp).unlink(missing_ok=True)
 
 
-# ── Версия ESLint и состояние линии. ────────────────────────────────────────────────────────
+
 def eslint_version(root) -> tuple:
     try:
         v = json.loads((Path(root) / "node_modules" / "eslint" / "package.json")
@@ -311,7 +311,7 @@ def _suppression_counts(root: Path, spec: dict) -> dict | None:
         return None
 
 
-# ── Заморозка и проверка. ─────────────────────────────────────────────────────────────────────
+
 def freeze(child_root, tools: list, measure, force: bool = False) -> list:
     """Заморозить текущие находки профиля. Существующую линию без `force` не трогает (см. модуль).
 
@@ -393,8 +393,8 @@ def check(child_root, tools: list, measure, tighten: bool = False, files=None) -
         if files:
             frozen, found, supp = _only(files, frozen, found, supp)
         if native:
-            # Превышение счётчика ESLint возвращает ВСЕ находки правила в файле, в пределах — все
-            # подавлены. Поэтому «стало» по ключу = подавленные + неподавленные.
+
+
             current: dict = {}
             for (f, r), n in supp.items():
                 current.setdefault(f, {})[r] = n

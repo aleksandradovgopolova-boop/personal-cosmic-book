@@ -139,9 +139,9 @@ def trace(graph: dict, feature: str) -> dict:
                 "built_by": [], "review": None, "verdict": "unknown",
                 "gaps": [f"узла «{fid}» нет в графе — цепочку строить не от чего"]}
 
-    # Чья цель. Если паспорт функции цель ОБЪЯВИЛ, берём её с самой функции (`declared_goal`), а не
-    # подъёмом по графу: эпик — общий узел, его родителя-цель объявляют паспорта соседних функций, и
-    # подъём приписал бы функции чужую цель. Не объявил — поднимаемся по иерархии, как раньше.
+
+
+
     goal, unresolved_goal = None, None
     declared = _text(nodes[fid].get("declared_goal")) or None
     if declared:
@@ -150,20 +150,20 @@ def trace(graph: dict, feature: str) -> dict:
             goal = declared
             chain_ids, path_found = _path_down(nodes, edges, declared, fid)
             if not path_found and not nodes[fid].get("broken_links"):
-                # Причину «пути нет» называем ровно один раз: если уровень потерян из-за тёзки,
-                # об этом скажет пробел ниже — два пункта про одно и то же человеку не помогают.
+
+
                 gaps.append(f"между целью «{declared}» и функцией в графе пути нет — показана "
                             f"прямая связь, промежуточные уровни связью не стали")
         else:
-            # Цель ОБЪЯВЛЕНА, но в плане её нет (или имя занято узлом другого типа). Считать такую
-            # цель швартовкой значило бы выдать заглушку за историю: нить оборвана именно здесь, и
-            # сказать это надо вслух. «Не сказал» и «не знаю» — разные состояния: автор сказал, а
-            # названного не существует.
+
+
+
+
             unresolved_goal, chain_ids = declared, [fid]
             if declared in (nodes[fid].get("broken_links") or []):
-                # Имя цели носит другая сущность графа (например, функция). Причина у потери одна,
-                # и назвать её надо ТОЧНО: «цели нет в плане» тут соврало бы — цели нет не потому,
-                # что её забыли завести, а потому, что имя уже занято.
+
+
+
                 gaps.append(f"объявленная цель «{declared}» — имя другой сущности графа, а не цели "
                             f"плана: швартовать функцию не к чему")
             else:
@@ -173,19 +173,19 @@ def trace(graph: dict, feature: str) -> dict:
         goal, chain_ids, climb_gap = _climb_to_goal(nodes, edges, fid)
         if climb_gap:
             gaps.append(climb_gap)
-    # Уровень объявлен паспортом, но связью не стал: его имя занято другой сущностью графа. Для
-    # ЦЕЛИ такой случай уже называется вслух (`unresolved`); молчать про эпик и инициативу значило
-    # бы применять правило честности через раз — объявленное звено пропадало бы бесследно.
+
+
+
     for broken in (nodes[fid].get("broken_links") or []):
         if broken == unresolved_goal:
             continue                      # про это имя уже сказано выше, и сказано точнее
         gaps.append(f"объявленный уровень «{broken}» связью не стал: это имя в графе занято другой "
                     f"сущностью — звено истории потеряно")
-    # Имя функции носит и работа плана. Работу в граф не заводим (иначе функция стала бы ею), но
-    # человеку говорим: конфликт исправляется одним переименованием, если о нём знать.
+
+
     taken = nodes[fid].get("name_taken_in_plan")
-    # Граф прежней версии нёс здесь булев флаг: печатать его как слово («носит True в плане») —
-    # врать читателю опубликованного артефакта, у которого пересобрать граф может быть нечем.
+
+
     kind = "запись" if taken is True else _text(taken)
     if kind:
         dropped = nodes[fid].get("name_conflict_dropped") or 0
@@ -194,7 +194,7 @@ def trace(graph: dict, feature: str) -> dict:
         gaps.append(f"это же имя носит {kind} в плане (planning/plan.yaml) — в нить вошла функция, "
                     f"запись плана осталась за графом{cascade}; переименуй одну из них")
 
-    # Вперёд к outcome.
+
     outcome_ids = [e["to"] for e in edges if e.get("type") == "targets"
                    and e.get("from") == fid and e.get("to") in nodes]
     outcome = None
@@ -211,8 +211,8 @@ def trace(graph: dict, feature: str) -> dict:
         gaps.append(f"у «{fid}» нет outcome (ребро targets) — зачем функция существует, "
                     f"не подтверждается измеримым результатом")
 
-    # Решение, из которого функция появилась («зачем она есть» — из истории). Отсутствие решения
-    # НЕ пробел: причина может быть просто не записана. Но если решение есть, история его называет.
+
+
     decision_ids = [e["from"] for e in edges if e.get("type") == "motivates"
                     and e.get("to") == fid and e.get("from") in nodes]
     decision = None
@@ -220,8 +220,8 @@ def trace(graph: dict, feature: str) -> dict:
         dn = nodes[decision_ids[0]]
         decision = {"id": decision_ids[0], "title": _text(dn.get("title")) or decision_ids[0]}
 
-    # Работа/PR, построившая функцию («что построили» — из истории). Отсутствие НЕ пробел: история
-    # могла просто не записать, кто построил. Но если работа объявлена, история её называет.
+
+
     built_by = []
     for wid in [e["from"] for e in edges if e.get("type") == "builds"
                 and e.get("to") == fid and e.get("from") in nodes]:
@@ -229,8 +229,8 @@ def trace(graph: dict, feature: str) -> dict:
         built_by.append({"id": wid, "title": _text(wn.get("title")) or wid,
                          "pr": _text(wn.get("pr")) or None})
 
-    # Кто/что проверил функцию («проверено кем» — из ПЕРСИСТЕНТНОЙ записи, не из прогона). Отсутствие
-    # НЕ пробел: проверки могло не быть, а её запись — не потеряна. Есть запись -> называем, кем.
+
+
     review = None
     review_ids = [e["from"] for e in edges if e.get("type") == "reviewed"
                   and e.get("to") == fid and e.get("from") in nodes]
@@ -286,19 +286,19 @@ def gaps(graph: dict) -> dict:
             "features_without_outcome": features}
 
 
-# ── Десять вопросов жизни фичи ──────────────────────────────────────────────────────────────────────
-# Приёмка направления `product-memory-org-intelligence` дословно: на ОДНОЙ реальной фиче кит отвечает
-# на десять вопросов её жизни ИЗ СВЯЗАННЫХ УЛИК, а не генерацией. `trace` уже даёт цепочку/решение/
-# работу/ревью/исход; здесь — ОДИН связный ответ «почему мы вообще сделали эту функцию и что с ней
-# стало» как явные десять вопросов, у каждого — ответ с уликой ИЛИ честное «неизвестно» с указанием,
-# какого звена истории не хватает. Часть ответов несёт граф (решение/цель/работа/ревью/исход); часть
-# живёт в ПЕРВОИСТОЧНИКЕ (гипотеза, обоснование решения, аудитория, выводы, следующий шаг) — граф их
-# намеренно НЕ несёт (ревью просило «не расти вширь»). Их читает из связанного артефакта фасад
-# (`knowledge_graph.feature_life_source`, у него и так есть диск) и передаёт сюда как `source`; связь
-# при этом всё равно доказана графом. Нет `source` -> эти пять честно «неизвестно»: обход диска не
-# касается, и выдумывать поле из воздуха не будет.
 
-# Порядок — часть контракта: дословный порядок десяти вопросов приёмки направления.
+
+
+
+
+
+
+
+
+
+
+
+
 TEN_QUESTIONS: list[tuple[str, str]] = [
     ("why_arose", "Зачем эта функция возникла?"),
     ("problem", "Какую проблему она решает?"),
@@ -444,7 +444,7 @@ def _source_bound(c: dict, next_action: dict) -> dict:
     rationale = _text(src.get("solution_rationale"))
     if rationale:
         opt, did = _text(src.get("solution_chosen")), _text(src.get("solution_rationale_decision"))
-        # Обоснование из решения, а не из урока -> улика указывает на решение и его ребро.
+
         why_ev = [did, f"{did} -motivates-> {fid}", "decisions/registry.yaml"] if did else ev
         out["solution_rationale"] = _qa("solution_rationale", _Q["solution_rationale"],
                                         answer=(f"выбрано «{opt}»: {rationale}" if opt else rationale),
@@ -515,7 +515,7 @@ def answer_ten_questions(graph: dict, feature: str, *,
     merged = {**_graph_bound(tr, fid), **_source_bound(c, next_action)}
     merged["after_release"] = _after_release(tr, fid, measured_outcome)
 
-    # Порядок ответов — дословный порядок приёмки (TEN_QUESTIONS), не порядок сборки помощников.
+
     a = [merged[qid] for qid, _ in TEN_QUESTIONS]
     answered = sum(1 for q in a if q["answered"])
     return {"feature": fid, "questions": a, "answered_count": answered,

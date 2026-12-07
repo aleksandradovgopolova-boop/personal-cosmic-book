@@ -30,12 +30,12 @@ from __future__ import annotations
 from ai_ops_kit.intelligence import nightly_dimensions as nd
 from ai_ops_kit.intelligence.nightly_trends import read_history
 
-# ОКНО АГРЕГАТА — ПОСЛЕДНИЕ N ЗАПИСЕЙ ИСТОРИИ. Обзор ежедневный; две недели ловят хроническое, не
-# растворяя его в кварталах. Как `TREND_WINDOW_DAYS` — модульная константа, меняется осознанно.
+
+
 HOTSPOT_WINDOW = 14
 
-# Порог честности: меньше стольких записей в окне — агрегат НЕ называется, называется «мало истории».
-# Три — минимум, на котором «краснела в 2 из 3» уже про частоту, а не про одну случайную ночь.
+
+
 MIN_ENTRIES_FOR_HOTSPOTS = 3
 
 

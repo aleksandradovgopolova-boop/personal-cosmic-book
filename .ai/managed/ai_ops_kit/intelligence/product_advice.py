@@ -31,8 +31,8 @@ OPPORTUNITY = "opportunity"
 GAP = "gap"
 NEXT = "next"
 
-# Уходящая формулировка сигнала roadmap.check: «цель 'X' ... направление без работы». Читаем именно
-# ЕЁ (существующий сигнал), а не пересчитываем диф roadmap↔plan заново — это было бы новой аналитикой.
+
+
 _GOAL_IN_WARNING = re.compile(r"цель '([^']+)'")
 
 
@@ -52,9 +52,9 @@ def _opportunities(child_root, plan) -> list[dict]:
             continue
         m = _GOAL_IN_WARNING.search(w)
         goal = m.group(1) if m else None
-        # Пока у цели нет человеческого имени (id-заглушка `goal-id-N` из bootstrap-черновика),
-        # не echo'им внутренний id в лицо владельца — называем безымянным направлением и
-        # подсказываем, чем это чинится. Иначе — направление «<имя>».
+
+
+
         if goal and not _plan.is_placeholder_goal(goal):
             subject = f"направление «{goal}»"
         else:
@@ -95,7 +95,7 @@ def _gaps(child_root) -> tuple[list[dict], bool]:
     band = metrics.get("band")
     recs = []
     if not product_present:
-        # Ни одного продуктового артефакта — потребность выдумывать нельзя, молчим по пробелам.
+
         return [], False
     if band == "unknown":
         recs.append({
@@ -163,8 +163,8 @@ def recommend(child_root) -> dict:
 
     recs = (opportunities + gaps + nxt)[:3]
 
-    # Хватает ли данных, чтобы вообще советовать по продукту: либо мы что-то нашли, либо в
-    # репозитории есть продуктовый артефакт/план — иначе честно «данных не хватает».
+
+
     enough = bool(recs) or product_present or plan_present
     note = None
     if not enough:

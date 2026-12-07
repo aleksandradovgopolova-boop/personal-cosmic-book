@@ -1,14 +1,15 @@
 {
-  "ai-ops-update.yml": "984a01bb78dcb48ab209b4e5e9e6c6935505f46e966fc232c8cba2c25e1397dc",
-  "ai-ops-record.yml": "d21bd65a8d7137b629b9145f9009ce3328e3a612554a4bccb7457e38f5a5775c",
-  "ai-ops-validate.yml": "c4533c694a6451e12b3ce5aeacf1e170e42d93f54f011fa15ee05b3c0afffaf9",
-  "ai-ops-audit.yml": "7a00371865585b3a5206fa4aa1628507561188eed9b8b8d512e6e1204971ce9d",
-  "ai-ops-feature-coverage.yml": "0ebb5c1337789dcff771db7944e76f939c23bf324c18398609a074d5a56fa91c",
+  "ai-ops-update.yml": "439ec663da38a96a51f1a120896e79abc396a90ecab59d2d95936fe3b5282395",
+  "ai-ops-record.yml": "df5364df9c23e393d9a564939653aacb9552c7f6c40e58f036509c3946695c26",
+  "ai-ops-validate.yml": "3d0dcd9d5c149d7423bf082ccc8325f83ff8a353a2812806e12f94581c365abe",
+  "ai-ops-audit.yml": "3d7c5385b97739ec8beb49a5b5015067343e45978bf8d61b1cf1b7d4efae30bd",
+  "ai-ops-feature-coverage.yml": "78d2ce76defe0c45e16518b87f7e0ccebe2337be70046b0b5776c2f293624504",
   "dependabot.yml": "a60767391962d26583e1c104bc951bf0a2a55315f923cd3c5c61873b52d0c146",
-  "ai-ops-codeql.yml": "9917a417289b71a7aaa8fca6bb657949db969e174bb79364c46e33ce167c87e8",
-  "ai-ops-secret-scan.yml": "7c4c89d8dd90988db44c376beada2f216cfef0116be65f177206958d2ec1e622",
-  "ai-ops-sbom.yml": "dab5223ee288dfcb012e89c238bcf5de87e2eaf253b32590e7d107ffa6aa92e0",
-  "ai-ops-scorecard.yml": "6ef540a0d95fee2927df37d778577cebeaa12639772baf8840945ab2fefc228c",
-  "ai-ops-feature-catalog.yml": "9c784f1121950593e987c5724f9d985c735fa1a7ddf3ee27e214aa3f87a63e8b",
-  "ai-ops-lint.yml": "2c28770c6017fc91a098c62e6cb4ac5fcf0a900529b6adfe7be9609d3e4ba346"
+  "ai-ops-codeql.yml": "1cdf830acbc3f100f31fc2ed2bf20f73a69058d9e67c2a551da38308e220b0b7",
+  "ai-ops-secret-scan.yml": "9f84a1275e53ee0e473db5743f52a9f72018ce6f8e70eca39c2a95ba9b8876b0",
+  "ai-ops-sbom.yml": "36cac83c14af103fb9f58c39c742b5a8fb6d998687304fae4a7e7236a1b1a78b",
+  "ai-ops-scorecard.yml": "6eebc67419e6fbb10e05056d906b1e1c04c46da5dd730992ca7696a6c9f8d73d",
+  "ai-ops-feature-catalog.yml": "e07314029970f15515e1843182b7522b31c4769b704b1c043e94505c374bbe13",
+  "ai-ops-lint.yml": "790d5d28fcc964b55bd9a74b0b4ed2eab8d5da0e78d4e58688f4eb289b405b03",
+  "ai-ops-release.yml": "066e5a41de76eb2e0912b2812b3763200730d12b5834b90f5c3f0b28f132733b"
 }

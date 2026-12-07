@@ -95,17 +95,17 @@ def _profile_summary(profile):
     return f"Стек: {langs}. Команды проверки: {cmds or 'нет'}."
 
 
-# Соответствие required_evidence гейта intake_completeness входным сигналам.
+
 INTAKE_SIGNAL_MAP = {"classified_type": "task_type", "size": "size", "risk": "risk"}
 
-# Что кит классифицирует САМ: task_type выводит роутер (run_plan.build_plan -> base_workflow),
-# поэтому спрашивать его у пользователя не нужно. Всё остальное — продуктовое суждение вызывающего:
-# вывести размер и риск из репозитория нечем, а угадать их значило бы сфабриковать evidence
-# блокирующего гейта. Значит, их надо ЗАПРОСИТЬ до старта, а не завалить гейт после прогона.
+
+
+
+
 DERIVED_INTAKE_FLAGS = {"classified_type"}
 
-# Словари значений — из мест, где они реально используются: size ниже сверяется с
-# atomic_planner.SIZE_FILES, risk — уровни эскалации spec_levels (critical/high -> L3).
+
+
 INTAKE_SIGNAL_VALUES = {
     "size": ("small", "medium", "large", "xl"),
     "risk": ("low", "medium", "high", "critical"),
@@ -176,8 +176,8 @@ def _intake_evidence(signals):
             "evidence": [f"intake из сигналов: {', '.join(provided)}"]}
 
 
-# v2.85 (finding аудита): гейты, которые НЕЛЬЗЯ закрывать автоматическим ревьюером той же модели —
-# слишком консеквентны для self-attestation.
+
+
 NO_SELF_REVIEW = {"security", "ai_red_team"}
 
 
@@ -211,19 +211,19 @@ def _gate_checklist(gate, root=None, changed_files=None):
     return f"{base}\n{block}" if block else base
 
 
-# ── Статьи конституции в критериях ревьюера (#1183) ─────────────────────────────
-# ЗАЧЕМ. Смысловую часть стиля и архитектуры («имя не раскрывает намерение» CODE-004, «логика не в
-# своём слое» ARCH-003) линтер не поймает — её может оценить только ревьюер. Раньше ревьюер получал
-# в критериях лишь роль и required_evidence и не знал, по каким статьям судить. Теперь для ревью кода
-# в критерии кладутся статьи частей I (архитектура, ARCH-*) и II (код, CODE-*) — все уровни (MUST,
-# MUST_NOT, SHOULD): SHOULD как раз смысловые. Преамбула HON-* — про процесс кита, SEC-* судит свой
-# гейт security (NO_SELF_REVIEW), DATA-* — предметная; в ревью кода они шум.
-# ИСТОЧНИК — машинный реестр `standards/architecture/rules.yaml`: только он едет в дочку (манифест,
-# managed_set); тяжёлый ARCHITECTURE_CONSTITUTION.md с «подсказками агенту» — родительский, поэтому
-# подсказок в критериях нет (иначе кит и дочка видели бы разное).
-# РАЗМЕР ограничен: статьи — не больше `_CONSTITUTION_ARTICLES_CAP` символов, находки — не больше
-# `_CONSTITUTION_FINDINGS_CAP`; не влезшее названо числом, а не молча отрезано.
-# WRITER ≠ JUDGE не меняется: это критерии, вердикт по-прежнему заземляется цитатой изменённого файла.
+
+
+
+
+
+
+
+
+
+
+
+
+
 _CONSTITUTION_PARTS = {"code_review": ("I", "II")}
 _CONSTITUTION_ARTICLES_CAP = 1800
 _CONSTITUTION_FINDINGS_CAP = 600
@@ -274,7 +274,11 @@ def _render_articles(articles):
              for r in articles]
     header = (f"Статьи Архитектурной конституции для ревью кода ({_CONSTITUTION_REL}, части I–II). "
               "Замечание по статье называй её ID; SHOULD-статьи (имена, место логики) машина не "
-              "ловит — их проверяешь ты. Вердикт по-прежнему заземляй цитатой изменённого файла:")
+              "ловит — их проверяешь ты. В частности имя-транслитерация (`proverka` вместо `check`, "
+              "`polzovatel` вместо `user`): алфавит латинский, но это не английское слово — линтер "
+              "(CODE-011) такое пропускает, потому что судит алфавит, а не язык; английское слово "
+              "вместо транслита — твой критерий (CODE-004). Вердикт по-прежнему заземляй цитатой "
+              "изменённого файла:")
     return _render_capped(header, lines, _CONSTITUTION_ARTICLES_CAP,
                           lambda n: f"… не вошло статей: {n} (лимит размера) — см. {_CONSTITUTION_REL}")
 
@@ -313,7 +317,7 @@ def _constitution_criteria(gate_id, root=None, changed_files=None):
         block = f"статьи конституции недоступны: реестр {_CONSTITUTION_REL} не найден или пуст — суди без них"
     else:
         block = _render_articles(articles)
-    # находки — только при известном реестре: без статей конформанс молчал бы, и «находок нет» солгало бы
+
     if articles and root is not None and changed_files is not None:
         block += "\n" + _render_findings(root, changed_files, rules_path=path)
     return block
@@ -323,7 +327,7 @@ def _parse_yaml_block(text):
     """Достать YAML-артефакт из ответа author-модели. v3.0-rc5 (finding живого прогона kimi): терпимо к
     РАЗНЫМ стилям вывода моделей — несколько ```-блоков, проза вокруг, YAML без ограды после текста."""
     import yaml
-    # `import re` здесь был дублем модульного (строка 10) — снят ревизией 2026-08-11.
+
     if isinstance(text, dict):
         return text
     s = text or ""
@@ -345,8 +349,92 @@ def _parse_yaml_block(text):
     return None
 
 
+def _specification_mode(work_root):
+    """Режим берётся только из фактического config; ложноподобные значения не opt-out."""
+    import yaml
+    root = Path(work_root).resolve()
+    path = root / '.ai-ops.yaml'
+    if not path.exists():
+        return 'openspec'
+    if not path.resolve().is_relative_to(root) or path.stat().st_size > 1024 * 1024:
+        raise ValueError('небезопасный config спецификации')
+    try:
+        config = yaml.safe_load(path.read_text(encoding='utf-8'))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError('config спецификации не прочитан') from exc
+    if not isinstance(config, dict):
+        raise ValueError('config спецификации должен быть object')
+    setting = config.get('openspec', {})
+    if not isinstance(setting, dict):
+        raise ValueError('openspec должен быть object')
+
+
+    value = setting.get('enabled', True)
+    return 'native-spec-first' if type(value) is bool and value is False else 'openspec'
+
+
+def _native_specification_evidence(work_root, wid, signals=None):
+    """Проверить реальные Spec-First и требования; никогда не утверждать openspec_valid."""
+    import hashlib
+    import yaml
+    from ai_ops_kit.gates import spec_levels
+    from ai_ops_kit.checks import requirements_artifact
+    root = Path(work_root).resolve()
+    relative = (f'features/{wid}/spec.yaml', f'.ai/runplan/{wid}/requirements.yaml')
+    errors, hashes, docs = [], {}, []
+    try:
+        for name in relative:
+            path = root / name
+            if not path.resolve().is_relative_to(root) or path.stat().st_size > 1024 * 1024:
+                raise ValueError('небезопасный артефакт спецификации')
+            raw = path.read_bytes()
+            hashes[name] = hashlib.sha256(raw).hexdigest()
+            docs.append(yaml.safe_load(raw))
+        spec, requirements = docs
+        if (not isinstance(spec, dict) or type(spec.get('schema_version')) is not int or spec['schema_version'] != 1
+                or spec.get('kind') != 'spec' or spec.get('workitem_id') != wid
+                or not isinstance(spec.get('sections'), dict)):
+            raise ValueError('Spec-First не принадлежит текущей работе или имеет неверную форму')
+        declared = spec.get('signals', {})
+        if not isinstance(declared, dict):
+            raise ValueError('signals спецификации должен быть object')
+        level = spec.get('level')
+        if type(level) is not int or level not in range(4):
+            raise ValueError('неверный уровень спецификации')
+
+        level = max(1, level, spec_levels.classify(dict(declared, **(signals or {})))['level'])
+        for sid in spec_levels.required_sections(level):
+            entry = spec['sections'].get(sid)
+            if not isinstance(entry, dict):
+                errors.append(f'{sid}: отсутствует раздел')
+                continue
+            status = entry.get('status')
+            if status == 'not_applicable':
+                if not isinstance(entry.get('note'), str) or not entry['note'].strip():
+                    errors.append(f'{sid}: нет обоснования неприменимости')
+            elif status != 'complete':
+                errors.append(f'{sid}: раздел не завершён')
+            else:
+                content = entry.get('content')
+                if (not isinstance(content, str) or not content.strip()
+                        or re.fullmatch(r'(?i)\s*(?:todo|tbd|pending|заполнить|не заполнено)[.\s]*', content)):
+                    errors.append(f'{sid}: нет конкретного содержания')
+        errors.extend(requirements_artifact.check(requirements))
+        if isinstance(requirements, dict) and requirements.get('workitem_id', wid) != wid:
+            errors.append('requirements artifact относится к другой работе')
+    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError) as exc:
+        errors.append(str(exc))
+    return {'status': 'fail' if errors else 'pass',
+            'provided': [] if errors else ['native_spec_valid', 'requirements_covered'],
+            'blockers': errors, 'artifact_hashes': hashes,
+            'evidence': [f'native-spec-first: {name}' for name in relative],
+            'warnings': ['OpenSpec явно отключён проектом; CLI не исполнялся. Проверены реальные native артефакты.']}
+
+
 def _openspec_validate(work_root, change_id):
     """v2.89: прогнать НАСТОЯЩИЙ openspec CLI на произведённом change. -> (available, ok, output)."""
+    if _specification_mode(work_root) != 'openspec':
+        return False, False, 'OpenSpec явно отключён проектом; требуется native-spec-first evidence'
     try:
         r = subprocess.run(["openspec", "validate", change_id, "--strict"],
                            cwd=str(work_root), capture_output=True, text=True, timeout=120,
@@ -361,8 +449,8 @@ def _openspec_validate(work_root, change_id):
 def _authoring_specs():
     """v2.86: артефакт-гейты, которые движок умеет ЗАКРЫВАТЬ производством артефакта + детерминированной
     проверкой ФОРМЫ (не «качества»). specification обрабатывается ОТДЕЛЬНО."""
-    # Чистые проверки формы живут ВНИЗ, в пакете `checks` (слой primitives): зовём их вниз, без
-    # восходящего ребра engine -> validation (лента №5).
+
+
     from ai_ops_kit.checks import requirements_artifact as vra
     from ai_ops_kit.checks import plan_artifact as vpa
     return {
@@ -374,14 +462,14 @@ def _authoring_specs():
                            "write_scope: [пути]"),
     }
 
-# Запуск скриптом ОБЪЯСНЯЕТ модуль, а не молчит (ревизия 2026-08-11).
-#
-# Здесь стояло `sys.exit(selftest())`, а сама функция удалена в v3.30 вместе с переносом
-# селфтестов в pytest: любой запуск падал с `NameError`. Просто убрать блок — тоже неверно:
-# модуль остаётся запускаемой точкой входа (`python3 -m ai_ops_kit.engine.pipeline_helpers`), и молчаливый
-# выход с кодом 0 — тот самый дефект «ноль и есть симптом».
-# Поэтому вход делает осмысленную работу — печатает назначение модуля, как `invariants.py`.
-# Проверки модуля — в `tests/unit/`.
+
+
+
+
+
+
+
+
 if __name__ == "__main__":
     print(__doc__)
     print("Проверки этого модуля — в tests/unit/ (pytest), отдельного --selftest нет с v3.30.")

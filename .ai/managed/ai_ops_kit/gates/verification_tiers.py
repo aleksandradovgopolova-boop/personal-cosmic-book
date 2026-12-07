@@ -23,23 +23,25 @@ CLI: verification_tiers.py --changed file1 file2 [--tier affected|module|full|sk
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import sys
 from pathlib import Path
 
 from ai_ops_kit.shared import _bootstrap  # noqa: E402
-# ============================================================================
-# Verification Tiers
-# ============================================================================
+
+
+
 
 TIERS = ("skip", "affected", "module", "full")
 
-# Impact status — честный статус влияния изменений на тесты
+
 IMPACT_TARGETED_TESTS_FOUND = "targeted_tests_found"
 IMPACT_TARGETED_TESTS_NOT_FOUND = "targeted_tests_not_found"  # impact_unknown, не "не влияет"
 IMPACT_DOCS_ONLY = "docs_only"
 
-# Файлы, которые всегда требуют full verification (критическая инфраструктура)
+
 ALWAYS_FULL_PATTERNS = (
     "registry/", "schemas/", "quality/", ".github/", "scripts/",
     "templates/", "skills/", "agents/", "commands/", "prompts/",
@@ -52,19 +54,19 @@ ALWAYS_FULL_PATTERNS = (
     "ai_ops_kit/engine/tool_broker.py", "ai_ops_kit/shared/lifecycle_store.py",
 )
 
-# Файлы, которые не требуют verification (документация, конфиги)
+
 SKIP_VERIFICATION_PATTERNS = ("README.md", "ROADMAP.md", "CHANGELOG.md", "CONTRIBUTING.md", "FILE_INDEX.md", "LICENSE", "docs/", "newsfragments/")
 
 
 def _prose_only(path: str) -> bool:
-    # Markdown in executable kit assets is configuration, not exempt prose.
+
     return ((path.endswith(".md") or path == "LICENSE")
             and not _matches_any(path, ALWAYS_FULL_PATTERNS)
             and (_matches_any(path, SKIP_VERIFICATION_PATTERNS) or
                  (path.endswith(".md") and path.startswith(("docs/", "newsfragments/")))))
 
 
-# Lifecycle intent → verification tier mapping
+
 INTENT_TO_TIER = {
     "explore": "skip",
     "draft": "affected",
@@ -93,7 +95,10 @@ def decide_tier(changed_files: list, force_tier: str = None, lifecycle_intent: s
     force_tier — принудительный уровень (если задан).
     lifecycle_intent — стадия жизненного цикла (explore/draft/ready_for_review/merge_candidate).
     -> 'skip' | 'affected' | 'module' | 'full'"""
-    # Risk floors precede explicit tiers and lifecycle: draft/explore cannot exempt infra.
+    if lifecycle_intent is not None and (not isinstance(lifecycle_intent, str) or
+            lifecycle_intent not in INTENT_TO_TIER and lifecycle_intent not in ("merge", "release")):
+        raise ValueError(f"unknown verification intent: {lifecycle_intent!r}")
+
     if lifecycle_intent in ("merge_candidate", "release_candidate", "merge", "release"):
         return "full"
     if any(_matches_any(f, ALWAYS_FULL_PATTERNS) for f in changed_files):
@@ -107,11 +112,11 @@ def decide_tier(changed_files: list, force_tier: str = None, lifecycle_intent: s
     return "affected"
 
 
-# ============================================================================
-# Test Selection Engine
-# ============================================================================
 
-def select_tests(changed_files: list, child_root: str, tier: str = None, lifecycle_intent: str = None, profile: dict = None) -> dict:
+
+
+
+def _select_tests(changed_files: list, child_root: str, tier: str = None, lifecycle_intent: str = None, profile: dict = None) -> dict:
     """Выбрать тесты на основе изменённых файлов, уровня верификации и lifecycle_intent.
     -> {tier, changed_files, affected_tests, targeted_command, full_command, impact_status, note}
 
@@ -126,7 +131,12 @@ def select_tests(changed_files: list, child_root: str, tier: str = None, lifecyc
     tier = decide_tier(changed_files, tier, lifecycle_intent)
     child_root = Path(child_root)
 
-    # v3.27.3 WP4: skip tier — docs-only, не запускаем verification
+
+    required = ((profile or {}).get("required_checks") or {}).get(lifecycle_intent, [])
+    if tier == "skip" and required:
+        tier = "full"
+
+
     if tier == "skip":
         return {
             "tier": "skip",
@@ -161,36 +171,132 @@ def select_tests(changed_files: list, child_root: str, tier: str = None, lifecyc
         return fallback("deleted, missing or renamed source")
     if any(Path(f).suffix not in (".py", *repo_graph.JS_TS_EXTENSIONS) for f in sources):
         return fallback("non-source assets/configuration need the complete configured suite")
-    # Test modules can be imported as helpers by other tests: include their
-    # importers too. Unknown dependencies anywhere retain the full fallback.
+
+
     graph = repo_graph.build_graph(child_root, subdirs=None, include_js=True)
     if any(f not in graph["files"] for f in sources):
         return fallback("non-source assets/configuration need the complete configured suite")
-    if graph.get("uncertainties"):
-        return fallback("dependency graph incomplete: " + ", ".join(graph["uncertainties"][:3]))
+    uncertain = graph.get("uncertainties", [])
+    kinds = graph.get("uncertainty_kinds", {})
+    if any(kinds.get(path) != "dynamic" or path not in graph["files"] for path in uncertain):
+        return fallback("dependency graph incomplete: unreadable or unclassified inputs")
+    dynamic_consumers = set(uncertain)
+    for path in uncertain:
+        dynamic_consumers.update(repo_graph.impact(graph, path))
+    if any(Path(path).name == "conftest.py" for path in dynamic_consumers):
+        return fallback("dependency graph incomplete: dynamic pytest fixtures have implicit consumers")
+    if any(not repo_graph.affected_tests(graph, [path]) for path in uncertain):
+        return fallback("dependency graph incomplete: dynamic loader has no known test consumers")
     if any(not repo_graph.affected_tests(graph, [f]) for f in sources):
         return fallback("at least one changed source has unknown test impact")
     impacted = sources
     if tier == "module":
         parents = {str(Path(f).parent) for f in sources}
         impacted = [f for f in graph["files"] if str(Path(f).parent) in parents]
-    affected = repo_graph.affected_tests(graph, impacted)
+
+
+    selection_roots = sorted(set(impacted) | set(uncertain))
+    affected = repo_graph.affected_tests(graph, selection_roots)
+    if uncertain and len(affected) >= len(graph["tests"]):
+        return fallback("dependency graph incomplete: dynamic consumers require the whole suite")
     profile = profile if profile is not None else project_detector.detect(child_root)
     test_commands = _get_test_commands_from_profile(profile, affected, child_root)
     if not test_commands:
         return fallback("runner command cannot be safely narrowed")
+    if uncertain and _pytest_plugins_configured(child_root, test_commands):
+        return fallback("dependency graph incomplete: explicit pytest plugin has implicit consumers")
+    dependencies = set(selection_roots)
+    for source in selection_roots:
+        dependencies.update(repo_graph.impact(graph, source))
+        dependencies.update(graph.get("import_edges", {}).get(source, []))
     return {"tier": tier, "changed_files": changed_files, "affected_tests": affected,
+            "dependency_paths": sorted(dependencies), "dependency_status": "known",
+            "conservative_consumers": uncertain,
             "targeted_command": " && ".join(test_commands), "full_command": False,
             "impact_status": IMPACT_TARGETED_TESTS_FOUND,
-            "note": f"Iteration only: {len(affected)} test files; full regression remains required for merge/release"}
+            "note": f"Iteration only: {len(affected)} test files, {len(uncertain)} conservative dynamic consumers; "
+                    "full regression remains required for merge/release"}
+
+
+def _pytest_plugins_configured(root, commands):
+    """Явные plugins могут раздавать fixtures без статических import-рёбер."""
+    settings = [*commands, os.environ.get("PYTEST_ADDOPTS", "")]
+    if os.environ.get("PYTEST_PLUGINS"):
+        return True
+    for name in ("pytest.ini", ".pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"):
+        path = Path(root) / name
+        try:
+            if path.exists():
+                settings.append(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            return True
+    return any(re.search(r"(?<![\w-])-p(?:[=\s]|[A-Za-z_])", value) for value in settings)
+
+
+def risk_classes(changed_files, root):
+    """Классы сочетаются. Размер diff не используется как доказательство низкого риска."""
+    classes, unknown = set(), []
+    for path in changed_files:
+        p = path.lower()
+        if _prose_only(path):
+            classes.add("documents")
+            continue
+        if _matches_any(path, ALWAYS_FULL_PATTERNS) or any(
+                s in p for s in ("docker", "infra/", "deploy", "terraform", ".tf", ".sh")):
+            classes.add("infra")
+        if any(s in p for s in ("migration", "schema", "database", "/db/")) or p.endswith(".sql"):
+            classes.add("db_migrations")
+        if p.endswith((".css", ".scss", ".sass", ".svg", ".png")):
+            classes.add("visual")
+        if p.endswith((".tsx", ".jsx", ".vue", ".html", ".svelte")):
+            classes.update(("visual", "ui_state_navigation"))
+        if any(s in p for s in ("route", "navigation", "state", "store")):
+            classes.add("ui_state_navigation")
+        if any(s in p for s in ("api/", "backend/", "server/")) or p.endswith(".py"):
+            classes.add("backend_api")
+        if p.endswith((".ts", ".js", ".mjs", ".cjs")):
+
+            classes.update(("ui_state_navigation", "backend_api"))
+        if not _matches_any(path, ALWAYS_FULL_PATTERNS) and not Path(root, path).is_file():
+            unknown.append(path)
+    if changed_files and not classes:
+        unknown.extend(changed_files)
+    return sorted(classes), sorted(set(unknown))
+
+
+def select_tests(changed_files: list, child_root: str, tier: str = None,
+                 lifecycle_intent: str = None, profile: dict = None) -> dict:
+    changed_files = list(changed_files or [])
+    result = _select_tests(changed_files, child_root, tier, lifecycle_intent, profile)
+    classes, unknown = risk_classes(sorted(set(changed_files) | set(result.get("dependency_paths", []))), child_root)
+    result.setdefault("dependency_status", "not_applicable" if result["tier"] == "skip" else "unknown")
+    result["risk_classes"] = classes
+    result["unknown_inputs"] = unknown
+    result["check_plan"] = [
+        {"check": "lint/configuration", "reason": "существующие обязательные статические проверки сохраняются"},
+        {"check": "product_tests", "selection": result["tier"], "reason": result["note"]},
+        {"check": "required_ci", "reason": "независимая обязательная проверка; локальный результат её не заменяет"},
+    ]
+    reasons = {
+        "visual": "визуал: сборка и визуальная приёмка затронутых экранов",
+        "ui_state_navigation": "состояния и переходы: регрессия взаимодействий/навигации",
+        "backend_api": "API: positive, отказ и доказательство побочного эффекта",
+        "db_migrations": "миграции: совместимость и безопасное восстановление на тестовой базе",
+        "infra": "инфраструктура: preflight и подтверждение публичной версии",
+    }
+    result["risk_scenarios"] = [{"class": c, "reason": reasons[c],
+                                  "status": "NOT_RUN", "evidence_required": True}
+                                 for c in classes if c in reasons]
+
+    return result
 
 
 def _get_test_commands_from_profile(profile: dict, affected_tests: list, child_root=None) -> list:
     """v3.27.3 WP4: Получить команды тестов из project_detector profile для затронутых тестов.
     Не угадываем pytest/jest — берём из child config."""
     commands = []
-    # Only simple declared pytest / Vitest invocations are rewritten. Shell wrappers,
-    # coverage and unknown runners retain their full configured command through fallback.
+
+
     for stack in profile.get("stacks", []):
         cmd = (stack.get("commands") or {}).get("test")
         if not cmd:
@@ -203,7 +309,7 @@ def _get_test_commands_from_profile(profile: dict, affected_tests: list, child_r
             return []
         if child_root is not None and tokens in (["npm", "test"], ["npm", "run", "test"]):
             try:
-                script = json.loads((Path(child_root) / "package.json").read_text()).get("scripts", {}).get("test")
+                script = json.loads((Path(child_root) / "package.json").read_text(encoding="utf-8")).get("scripts", {}).get("test")
             except (OSError, ValueError):
                 return []
             if script != "vitest run":
@@ -217,7 +323,7 @@ def _get_test_commands_from_profile(profile: dict, affected_tests: list, child_r
         paths = [t for t in affected_tests if t.endswith(".py")] if lang == "python" else [
             t for t in affected_tests if any(t.endswith(e) for e in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"))]
         if not paths:
-            # Multi-stack project: never silently drop an unaffected/unknown stack's full suite.
+
             return []
         if tokens and (tokens[0] == "pytest" or
                        (len(tokens) >= 3 and tokens[1:3] == ["-m", "pytest"] and
@@ -238,7 +344,7 @@ def _get_test_commands_from_profile(profile: dict, affected_tests: list, child_r
                     out.append(arg)
                 elif arg.startswith("-"):
                     return []
-                # Existing positional test roots are REPLACED, not appended.
+
                 i += 1
             commands.append(shlex.join(out + paths))
         elif tokens[:2] == ["vitest", "run"] and len(tokens) == 2:
@@ -249,10 +355,10 @@ def _get_test_commands_from_profile(profile: dict, affected_tests: list, child_r
 
 
 if __name__ == "__main__":
-    # Ветки `--selftest` здесь нет (ревизия 2026-08-11): функция удалена в v3.30 вместе с
-    # переносом селфтестов в pytest, а вызов остался и мог только упасть с `NameError`.
 
-    # CLI
+
+
+
     changed_files = []
     tier = None
     lifecycle_intent = None
@@ -279,7 +385,7 @@ if __name__ == "__main__":
         print("Usage: verification_tiers.py --changed file1 file2 [--tier skip|affected|module|full] [--intent explore|draft|ready_for_review|merge_candidate] [--json]")
         sys.exit(1)
 
-    # Для CLI нужен child_root — используем текущую директорию
+
     child_root = str(Path.cwd())
     result = select_tests(changed_files, child_root, tier, lifecycle_intent)
 

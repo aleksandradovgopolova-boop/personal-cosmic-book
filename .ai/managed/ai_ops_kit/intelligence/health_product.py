@@ -33,10 +33,10 @@ from ai_ops_kit.intelligence import product_health
 
 KIND = "product-health-report"
 
-# перевод band калькулятора метрик -> цвет светофора
+
 _METRIC_BAND = {"healthy": hc.GREEN, "warning": hc.YELLOW, "critical": hc.RED}
 
-# где в подключённом репозитории лежат продуктовые артефакты (Product Operating Layer, Phase 1)
+
 METRICS_REL = ".ai-ops/product-metrics.yaml"
 PASSPORT_REL = ".ai-ops/PRODUCT_PASSPORT.md"
 
@@ -87,9 +87,9 @@ def _passport_signal(root: Path) -> hc.Signal:
 
 
 def _roadmap_signal(root: Path) -> hc.Signal:
-    # Единый резолвер направления (SR-2): путь решает одно место, общее с planning/drift/passport,
-    # а не захардкоженный здесь `.ai-ops/ROADMAP.md`. Иначе health судил бы о направлении по файлу,
-    # которого planning не ведёт, и «пусто» появлялось бы при заполненном корневом ROADMAP.md.
+
+
+
     from ai_ops_kit.planning import roadmap as _roadmap
     path = _roadmap.resolve_roadmap_path(root)
     rel = path.relative_to(root) if path.is_relative_to(root) else path
